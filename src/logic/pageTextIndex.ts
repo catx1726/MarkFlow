@@ -7,7 +7,7 @@ export interface PageTextIndex {
   readonly textNodes: Text[]
   /** 累计偏移，含尾哨兵条目（length = textNodes.length + 1，供区间拉链），勿与 textNodes 朴素 zip */
   readonly cumulativeOffsets: number[]
-  /** 节点的全局文本偏移；无法定位（detached / 不在 root 子树 / shadow 内新节点）返回 -1 */
+  /** 节点的全局文本偏移；无法定位（构建后新建且无法锚定 / 不在 root 子树 / shadow 内部新建）返回 -1；已收录节点 detach 后仍返回快照偏移 */
   offsetOf: (node: Node) => number
 }
 
@@ -44,10 +44,6 @@ export function createPageTextIndex(root: Node): PageTextIndex {
 
   const textNodeIndex = new Map<Text, number>()
   textNodes.forEach((n, i) => textNodeIndex.set(n, i))
-
-  // 已收录文本节点的快照长度：回退前缀求和必须与构建过滤口径一致
-  const indexedTextLen = new Map<Node, number>()
-  textNodes.forEach(n => indexedTextLen.set(n, (n.textContent || '').length))
 
   // 构建口径的元素子树过滤文本总长：先给全部后代元素播种 0（querySelectorAll
   // 不穿 shadow，与 offsetOf 的 -1 边界一致），再沿已收录文本的祖先链累计。
@@ -86,18 +82,27 @@ export function createPageTextIndex(root: Node): PageTextIndex {
       if (own !== undefined)
         return own
     }
-    // 回退：沿祖先链找锚点（root 锚点起点为 0）。前缀求和三口径：
-    // 已收录文本 → 快照长度；已收录元素 → 子树过滤文本和（含 0 播种）；
-    // 构建后新增文本/元素 → 实时 textContent；注释等非文本节点不计。
+    // 回退：沿祖先链找锚点（root 锚点起点为 0）。前缀求和口径：
+    // 文本兄弟一律按实时长度（快照锚点 + 实时局部前缀）——splitText 截短后的
+    // 已收录原节点用快照长度会多算已移走的部分，live 在不变/截短/增长三情形
+    // 均正确或最优；已收录元素 → 子树过滤文本和（含 0 播种）；
+    // 构建后新增文本/元素 → 实时 textContent，但构建口径排除的过滤标签
+    // （含构建后注入）零贡献；注释等非文本节点不计。
     let prefix = 0
     let cur: Node | null = node
     let parent = cur ? cur.parentNode : null
     while (cur && parent) {
       for (let sib = cur.previousSibling; sib; sib = sib.previousSibling) {
-        if (sib.nodeType === Node.TEXT_NODE)
-          prefix += indexedTextLen.get(sib as Text) ?? (sib.textContent || '').length
-        else if (sib.nodeType === Node.ELEMENT_NODE)
+        if (sib.nodeType === Node.TEXT_NODE) {
+          prefix += (sib.textContent || '').length
+        }
+        else if (sib.nodeType === Node.ELEMENT_NODE) {
+          const tagName = (sib as Element).tagName
+          // 构建口径排除的标签（构建后注入同理）：对全文零贡献
+          if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(tagName))
+            continue
           prefix += elementTextLen.get(sib as Element) ?? (sib.textContent || '').length
+        }
       }
       const anchor = parent === root ? 0 : elementStart.get(parent as Element)
       if (anchor !== undefined)
@@ -113,8 +118,8 @@ export function createPageTextIndex(root: Node): PageTextIndex {
 
 /**
  * Range 起点在索引下的全局偏移。startContainer 为元素时取第 startOffset 个子节点定位。
- * 无法定位返回 -1（含元素端界 startOffset === childNodes.length、detached 子树等），
- * 调用方须回退 legacy 路径，不可将 -1 落库。
+ * 无法定位返回 -1（含元素端界 startOffset === childNodes.length、构建后新建且无法锚定的子树等），
+ * 调用方须回退 legacy 路径，不可将 -1 落库。已收录节点所在选区不受 detach 影响（快照偏移）。
  */
 export function rangeStartOffsetInIndex(range: RangeLike, index: PageTextIndex): number {
   const { startContainer, startOffset } = range

@@ -134,4 +134,48 @@ describe('createPageTextIndex', () => {
     const rangeLike = { startContainer: p, startOffset: p.childNodes.length }
     expect(rangeStartOffsetInIndex(rangeLike as any, index)).toBe(-1)
   })
+
+  it('splitText 部分包裹：截短后的原节点按实时长度计（N1 回归）', () => {
+    document.body.innerHTML = ''
+    const main = document.createElement('main')
+    const p = document.createElement('p')
+    const original = document.createTextNode('abcdefghij') // 快照 0-10
+    p.appendChild(original)
+    main.appendChild(p)
+    document.body.appendChild(main)
+    const index = createPageTextIndex(document.body)
+    // 模拟 rangy 部分包裹：splitText(5) → 原节点剩 'abcde'（live 5），新节点 'fghij' 进 span
+    const moved = original.splitText(5)
+    const span = document.createElement('span')
+    span.appendChild(moved)
+    p.appendChild(span)
+    const movedText = span.firstChild as Text
+    // 'fghij' 的快照位置 = 5（live 前缀 'abcde' 长度 5 + 锚点 p=0）
+    expect(index.offsetOf(movedText)).toBe(5)
+    expect(index.fullText.slice(5, 10)).toBe('fghij')
+  })
+
+  it('构建后注入的 style 兄弟对偏移零贡献（N2 回归）', () => {
+    document.body.innerHTML = ''
+    const main = document.createElement('main')
+    const p = document.createElement('p')
+    p.append('content text')
+    main.appendChild(p)
+    document.body.appendChild(main)
+    const index = createPageTextIndex(document.body)
+    // 构建后注入 style（SPA 常态）：不污染回退求和
+    const lateStyle = document.createElement('style')
+    lateStyle.textContent = '.late{color:red}'
+    main.insertBefore(lateStyle, p)
+    const newText = document.createTextNode('appended')
+    const span = document.createElement('span')
+    span.appendChild(newText)
+    main.appendChild(span)
+    // 'appended' 真实快照口径偏移 = 12（'content text' 长度；style 文本不计）
+    const walkText = span.firstChild as Text
+    expect(index.offsetOf(walkText)).toBe(12)
+    // 快照只含构建时文本，'appended' 位于快照末尾之外（内容校验改为末端空切片）
+    expect(index.fullText).toBe('content text')
+    expect(index.fullText.slice(12, 20)).toBe('')
+  })
 })
