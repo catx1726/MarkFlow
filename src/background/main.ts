@@ -244,14 +244,17 @@ onMessage<any>('update-mark-details', async ({ data }) => {
   }
 })
 
-onMessage<{ updates: MarkBatchUpdate[] }>('update-marks-batch', async ({ data }) => {
+onMessage<any>('update-marks-batch', async ({ data }) => {
   await ensureReady()
   try {
+    // onMessage 泛型受 webext-bridge JsonValue 约束（接口无隐式索引签名会报 TS2344），
+    // 沿用房规 onMessage<any> + 内部断言（与 update-mark-details 同模式）
+    const updates = (data as { updates: MarkBatchUpdate[] }).updates
     let applied = 0
     // 单次 enqueueWrite = 单次整库 storage.local 写（P0-A 写合并，spec 2026-12-07）
     await enqueueWrite(async () => {
       const nextStore = { ...marksByUrl.value }
-      const { changed, applied: count } = applyMarkBatch(nextStore, data.updates)
+      const { changed, applied: count } = applyMarkBatch(nextStore, updates)
       applied = count
       if (changed)
         marksByUrl.value = nextStore

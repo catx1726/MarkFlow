@@ -41,7 +41,7 @@ Expected: exit 0，`extension/dist/` 更新。
 
 ```powershell
 pnpm vitest run 2>&1 | Select-String -Pattern "Tests|Test Files" 
-npx vue-tsc --noEmit 2>&1 | Measure-Object -Line
+pnpm typecheck 2>&1 | Measure-Object -Line
 npx eslint src/logic/dom.ts src/logic/search.ts src/contentScripts/restorer.ts src/background/main.ts 2>&1 | Measure-Object -Line
 ```
 记录三个数字（基线 A/B/C），后续 Task 验收用「零新增」对比。
@@ -595,9 +595,9 @@ onMessage<{ updates: MarkBatchUpdate[] }>('update-marks-batch', async ({ data })
 
 ```powershell
 pnpm vitest run src/tests/markBatch.spec.ts
-npx vue-tsc --noEmit 2>&1 | Measure-Object -Line
+pnpm typecheck 2>&1 | Measure-Object -Line
 ```
-Expected: markBatch PASS；typecheck 行数 ≤ 基线 B。
+Expected: markBatch PASS；typecheck 行数 ≤ 基线 B（31 行，全部存量）。
 
 - [ ] **Step 2.6: 提交**
 
@@ -642,11 +642,11 @@ function enqueueWrite<T>(writeFn: () => Promise<T>): Promise<T> {
 - [ ] **Step 3.2: 验证**
 
 ```powershell
-npx vue-tsc --noEmit 2>&1 | Measure-Object -Line
+pnpm typecheck 2>&1 | Measure-Object -Line
 npx eslint src/background/main.ts
 pnpm vitest run src/tests/markBatch.spec.ts
 ```
-Expected: typecheck ≤ 基线 B；eslint 该文件 0 error。行为验证（广播次数）由 Task 7 e2e 复测覆盖。
+Expected: typecheck ≤ 基线 B（31 行，全部存量）；eslint 该文件 0 error。行为验证（广播次数）由 Task 7 e2e 复测覆盖。
 
 - [ ] **Step 3.3: 提交**
 
@@ -1393,7 +1393,7 @@ node scripts/perf-repro/mass-restore-repro.mjs --out .temp/perf-after.json
 
 ```powershell
 pnpm vitest run 2>&1 | Select-String -Pattern "Tests|Test Files"
-npx vue-tsc --noEmit 2>&1 | Measure-Object -Line
+pnpm typecheck 2>&1 | Measure-Object -Line
 npx eslint src/logic/dom.ts src/logic/search.ts src/logic/pageTextIndex.ts src/logic/markBatch.ts src/contentScripts/restorer.ts src/background/main.ts
 ```
 Expected: 与 Task 0 基线对比零新增失败/错误；eslint 触碰文件 0 error。
