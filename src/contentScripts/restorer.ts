@@ -22,6 +22,12 @@ const L1_SIMILARITY_THRESHOLD = 95
 const CONTEXT_SIMILARITY_THRESHOLD = 80
 const L3_SIMILARITY_THRESHOLD = 75
 
+export interface PendingMarkUpdate {
+  id: string
+  url: string
+  updates: Record<string, any>
+}
+
 /**
  * 采集并报告高亮恢复失败的元数据。
  */
@@ -162,6 +168,8 @@ export class HighlightRestorer {
 
   private async applyMarksTwoPhases(marks: Mark[], scopeRoots?: Element[]) {
     const failedMarks: Mark[] = []
+    // P0-A 批量写合并：pass 内所有 storage 更新收集后一次性提交，消除每标记 1-2 次整库 JSON 写（MRI 放大器 A3，spec 2026-12-07 P0-A）
+    const pendingUpdates = new Map<string, PendingMarkUpdate>()
 
     // 第一阶段：快速路径 (Path Only) - 极速尝试 Rangy 路径，不进行任何耗时的搜索
     for (const mark of marks) {
@@ -214,18 +222,28 @@ export class HighlightRestorer {
       if (scopeRoots && mark.shadowHostSelector)
         continue
 
-      const success = await this.restoreBySearch(mark, scopeRoots)
+      const success = await this.restoreBySearch(mark, scopeRoots, pendingUpdates)
       if (!success) {
-        await sendMessage('update-mark-details', {
+        pendingUpdates.set(mark.id, {
           id: mark.id,
           url: mark.url,
-          restoreFailedAt: Date.now(),
-        } as any, 'background')
+          updates: { restoreFailedAt: Date.now() },
+        })
       }
 
       // 每处理两个标记让出一次主线程，确保页面交互流畅
       if (i % 2 === 0)
         await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+
+    // 单次批量提交（原为每标记 1-2 次消息 + 整库写）
+    if (pendingUpdates.size > 0) {
+      try {
+        await sendMessage('update-marks-batch', { updates: Array.from(pendingUpdates.values()) }, 'background')
+      }
+      catch (error) {
+        console.error('[HighlightRestorer] Batch update failed:', error)
+      }
     }
   }
 
@@ -272,7 +290,11 @@ export class HighlightRestorer {
    * @param mark 待恢复的标记
    * @param scopeRoots 增量搜索范围；缺省为全页（含 shadow 标记的 shadow root）
    */
-  private async restoreBySearch(mark: Mark, scopeRoots?: Element[]): Promise<boolean> {
+  private async restoreBySearch(
+    mark: Mark,
+    scopeRoots: Element[] | undefined,
+    pendingUpdates: Map<string, PendingMarkUpdate>,
+  ): Promise<boolean> {
     const applier = rangy.createClassApplier(`webext-highlight-${mark.id}`, {
       elementTagName: 'span',
       elementAttributes: { style: highlightDefaultStyle(mark.color, settings.value.highlightHeight) },
@@ -343,28 +365,26 @@ export class HighlightRestorer {
           tempDiv.appendChild(content)
           const actualHtml = content.constructor === DocumentFragment ? tempDiv.innerHTML : range.toString()
 
-          if (similarity >= 90) {
-            const newDomIndex = DOMScanner.calculatePreciseOffset(range, root instanceof ShadowRoot ? root : document.body)
-            await sendMessage('update-mark-details', {
-              id: mark.id,
-              url: mark.url,
-              text: candidate.displayTextSnippet,
-              html: actualHtml,
-              rangySerialized: newSerialized,
-              shadowHostSelector: shadowHostSelector || null,
-              contextTitle,
-              contextSelector,
-              contextLevel,
-              contextOrder,
-              surroundingSnippet,
-              domIndex: newDomIndex,
-            } as any, 'background')
+          // P0-A：位置未变且无需清除失败标记 → 跳过写库（无 DOM 位置变化不落盘）
+          const positionChanged = newSerialized !== mark.rangySerialized
+          const hadFailure = mark.restoreFailedAt != null
+          if (positionChanged || hadFailure) {
+            const updates: Record<string, any> = { restoreFailedAt: null }
+            if (positionChanged && similarity >= 90) {
+              const newDomIndex = DOMScanner.calculatePreciseOffset(range, root instanceof ShadowRoot ? root : document.body)
+              updates.text = candidate.displayTextSnippet
+              updates.html = actualHtml
+              updates.rangySerialized = newSerialized
+              updates.shadowHostSelector = shadowHostSelector || null
+              updates.contextTitle = contextTitle
+              updates.contextSelector = contextSelector
+              updates.contextLevel = contextLevel
+              updates.contextOrder = contextOrder
+              updates.surroundingSnippet = surroundingSnippet
+              updates.domIndex = newDomIndex
+            }
+            pendingUpdates.set(mark.id, { id: mark.id, url: mark.url, updates })
           }
-          await sendMessage('update-mark-details', {
-            id: mark.id,
-            url: mark.url,
-            restoreFailedAt: null,
-          } as any, 'background')
           // 高亮已修改 DOM，使同 pass 内后续标记的搜索缓存失效，避免脏 context
           invalidateSearchContextCache()
           return true
