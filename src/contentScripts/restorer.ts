@@ -18,6 +18,7 @@ import {
 } from '~/logic/dom'
 import { type Candidate, findCandidateElements, findCandidateElementsInRoots, invalidateSearchContextCache } from '~/logic/search'
 import type { MarkBatchUpdate } from '~/logic/markBatch'
+import { type PageTextIndex, createPageTextIndex, rangeStartOffsetInIndex } from '~/logic/pageTextIndex'
 
 const L1_SIMILARITY_THRESHOLD = 95
 const CONTEXT_SIMILARITY_THRESHOLD = 80
@@ -165,6 +166,9 @@ export class HighlightRestorer {
     const failedMarks: Mark[] = []
     // P0-A 批量写合并：pass 内所有 storage 更新收集后一次性提交，消除每标记 1-2 次整库 JSON 写（MRI 放大器 A3，spec 2026-12-07 P0-A）
     const pendingUpdates = new Map<string, MarkBatchUpdate>()
+    // P1-C：pass 级文本索引，一次构建 O(page)，消灭每标记全页物化（MRI A2）。
+    // 根恒为 body：与 legacy domIndex 的「全页文本偏移」语义一致（增量 pass 同样如此）
+    const passIndex: PageTextIndex = createPageTextIndex(document.body)
 
     // 第一阶段：快速路径 (Path Only) - 极速尝试 Rangy 路径，不进行任何耗时的搜索
     for (const mark of marks) {
@@ -180,7 +184,7 @@ export class HighlightRestorer {
 
       try {
         const range = rangy.deserializeRange(mark.rangySerialized, root, document)
-        if (range && this.validateRange(range, mark)) {
+        if (range && this.validateRange(range, mark, passIndex)) {
           applier.applyToRange(range)
           this.state.markRestored(mark.id)
           this.state.removeFromAmbiguousQueue(mark.id)
@@ -218,7 +222,7 @@ export class HighlightRestorer {
         if (scopeRoots && mark.shadowHostSelector)
           continue
 
-        const success = await this.restoreBySearch(mark, scopeRoots, pendingUpdates)
+        const success = await this.restoreBySearch(mark, scopeRoots, pendingUpdates, passIndex)
         if (!success) {
           pendingUpdates.set(mark.id, {
             id: mark.id,
@@ -247,7 +251,7 @@ export class HighlightRestorer {
     }
   }
 
-  private validateRange(range: rangy.RangyRange, mark: Mark): boolean {
+  private validateRange(range: rangy.RangyRange, mark: Mark, passIndex: PageTextIndex): boolean {
     const rangeText = range.toString().trim()
     const markText = mark.text.trim()
     const contentSim = calculateSimilarity(rangeText, markText)
@@ -256,7 +260,7 @@ export class HighlightRestorer {
       return false
 
     if (mark.surroundingSnippet) {
-      const currentContext = getHighlightContext(range)
+      const currentContext = getHighlightContext(range, passIndex)
       const contextSim = calculateSimilarity(currentContext.surroundingSnippet, mark.surroundingSnippet)
       if (contextSim < CONTEXT_SIMILARITY_THRESHOLD)
         return false
@@ -294,6 +298,7 @@ export class HighlightRestorer {
     mark: Mark,
     scopeRoots: Element[] | undefined,
     pendingUpdates: Map<string, MarkBatchUpdate>,
+    passIndex: PageTextIndex,
   ): Promise<boolean> {
     const applier = rangy.createClassApplier(`webext-highlight-${mark.id}`, {
       elementTagName: 'span',
@@ -348,7 +353,7 @@ export class HighlightRestorer {
 
           const root = candidate.candidateElement.getRootNode()
           const newSerialized = rangy.serializeRange(range, true, root instanceof ShadowRoot ? root : undefined)
-          const { contextTitle, contextSelector, contextLevel, contextOrder, surroundingSnippet } = getHighlightContext(range)
+          const { contextTitle, contextSelector, contextLevel, contextOrder, surroundingSnippet } = getHighlightContext(range, passIndex)
           let shadowHostSelector: string | undefined
           if (root instanceof ShadowRoot) {
             const chain: string[] = []
@@ -371,7 +376,16 @@ export class HighlightRestorer {
           if (positionChanged || hadFailure) {
             const updates: Record<string, any> = { restoreFailedAt: null }
             if (positionChanged && similarity >= 90) {
-              const newDomIndex = DOMScanner.calculatePreciseOffset(range, root instanceof ShadowRoot ? root : document.body)
+              // P1-C：domIndex 走 pass 级索引；-1（shadow/端界/未锚定）回退 legacy，
+              // 绝不持久化 -1（坐标系统不得混用）
+              let newDomIndex: number
+              if (root instanceof ShadowRoot) {
+                newDomIndex = DOMScanner.calculatePreciseOffset(range, root)
+              }
+              else {
+                const viaIndex = rangeStartOffsetInIndex(range as any, passIndex)
+                newDomIndex = viaIndex !== -1 ? viaIndex : DOMScanner.calculatePreciseOffset(range, document.body)
+              }
               updates.text = candidate.displayTextSnippet
               updates.html = actualHtml
               updates.rangySerialized = newSerialized

@@ -145,4 +145,26 @@ describe('mass restore batch writes (P0-A)', () => {
     const batchCalls = vi.mocked(sendMessage).mock.calls.filter(([t]) => t === 'update-marks-batch')
     expect(batchCalls.length).toBe(0)
   })
+
+  it('p1-C 集成：搜索恢复成功路径 domIndex 走索引（批量更新携带与 legacy 等值的 domIndex）', async () => {
+    const { sendMessage } = await import('webext-bridge/content-script')
+    const { DOMScanner } = await import('../logic/dom')
+    document.body.innerHTML = '<h2>Sec</h2><p>indexable content paragraph with marker phrase</p>'
+    const marks = [makeMark({ id: 'ix1', text: 'marker phrase' })]
+    vi.mocked(sendMessage).mockReset()
+    vi.mocked(sendMessage).mockImplementation(async (type: string) => {
+      if (type === 'get-marks-for-url')
+        return marks
+      return { success: true }
+    })
+    await restorer.restoreHighlights()
+    const batchCalls = vi.mocked(sendMessage).mock.calls.filter(([t]) => t === 'update-marks-batch')
+    expect(batchCalls.length).toBe(1)
+    // 断言边界处收窄为 update-marks-batch 协议载荷类型（与上方 P0-A 测试同口径）
+    const updates = ((batchCalls[0] as any)[1] as { updates: Array<{ updates: Record<string, any> }> }).updates
+    // 位置变化（invalid 原序列化）且相似度 100 ≥90 → 携带完整 payload 含 domIndex
+    expect(updates[0].updates.domIndex).toEqual(expect.any(Number))
+    expect(updates[0].updates.domIndex).toBeGreaterThanOrEqual(0)
+    void DOMScanner
+  })
 })

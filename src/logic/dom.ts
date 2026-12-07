@@ -7,6 +7,7 @@
  */
 
 import rangy from 'rangy/lib/rangy-core'
+import { type PageTextIndex, rangeStartOffsetInIndex } from './pageTextIndex'
 import { t } from '~/logic/i18n'
 
 /**
@@ -252,9 +253,12 @@ export class Highlighter {
   }
 
   /**
-   * 获取高亮选区的上下文（最近的上级标题）
+   * 获取高亮选区的上下文（最近的上级标题）。
+   * @param range rangy 选区
+   * @param index 可选 pass 级文本索引：提供且兼容时 surroundingSnippet 走索引快路径，
+   *              避免每标记一次全页文本物化（spec 2026-12-07 P1-C）；-1/根不兼容自动回退 legacy。
    */
-  static getHighlightContext(range: rangy.RangyRange): {
+  static getHighlightContext(range: rangy.RangyRange, index?: PageTextIndex): {
     contextTitle: string
     contextSelector: string
     contextLevel: number
@@ -277,16 +281,49 @@ export class Highlighter {
     const root = startNode.getRootNode()
     const container = (root instanceof ShadowRoot) ? root : document.body
 
-    // [精益化] 使用提取出的原子偏移量计算方法
-    const index = DOMScanner.calculatePreciseOffset(range, container)
-    const containerText = container.textContent || ''
     const contextLength = 20
     const rangeText = range.toString()
     let surroundingSnippet = ''
 
-    if (index !== -1) {
-      const start = Math.max(0, index - contextLength)
-      const end = Math.min(containerText.length, index + rangeText.length + contextLength)
+    // P1-C 索引快路径：light DOM + body/documentElement 根索引 → O(局部) 定位，
+    // 消除每标记全页字符串物化（MRI 放大器 A2）；-1 或根不兼容回退 legacy
+    const indexCompatible = !!index
+      && !(root instanceof ShadowRoot)
+      && (index.root === document.body || index.root === document.documentElement)
+    if (index && indexCompatible) {
+      const anchor = rangeStartOffsetInIndex(range as any, index)
+      if (anchor !== -1) {
+        const start = Math.max(0, anchor - contextLength)
+        const end = Math.min(index.fullText.length, anchor + rangeText.length + contextLength)
+        surroundingSnippet = index.fullText.substring(start, end)
+        if (lastHeadingBeforeSelection) {
+          const heading = lastHeadingBeforeSelection
+          const level = Number.parseInt(heading.tagName.toLowerCase().replace('h', ''), 10)
+          return {
+            contextTitle: heading.textContent?.trim() || t('common.untitledSection'),
+            contextSelector: DOMSelector.getElementSelector(heading),
+            contextLevel: level,
+            contextOrder: allHeadings.indexOf(heading),
+            surroundingSnippet,
+          }
+        }
+        return {
+          contextTitle: t('common.uncategorizedNotes'),
+          contextSelector: 'body',
+          contextLevel: 7,
+          contextOrder: -1,
+          surroundingSnippet,
+        }
+      }
+    }
+
+    // Legacy 回退：无索引 / 根不兼容（Shadow DOM）/ 索引定位失败
+    const idx = DOMScanner.calculatePreciseOffset(range, container)
+    const containerText = container.textContent || ''
+
+    if (idx !== -1) {
+      const start = Math.max(0, idx - contextLength)
+      const end = Math.min(containerText.length, idx + rangeText.length + contextLength)
       surroundingSnippet = containerText.substring(start, end)
     }
 

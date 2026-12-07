@@ -6,6 +6,7 @@
 
 import type { Mark } from './storage'
 import { calculateSimilarity, findCommonAncestor, getAllTextNodes } from './dom'
+import { createPageTextIndex } from './pageTextIndex'
 
 /**
  * 搜索算法阈值配置
@@ -451,15 +452,9 @@ function resolveAmbiguity(candidates: Candidate[]): { ambiguityLevel: AmbiguityL
 }
 
 function createSearchContext(searchRoot: Node): SearchContext {
-  const textNodes = getAllTextNodes(searchRoot)
-  const fullText = textNodes.map(n => n.textContent || '').join('')
-  const cumulativeOffsets: number[] = []
-  let currentOffset = 0
-  for (const node of textNodes) {
-    cumulativeOffsets.push(currentOffset)
-    currentOffset += (node.textContent || '').length
-  }
-  cumulativeOffsets.push(currentOffset)
+  // P1-C：全文/偏移索引统一由 PageTextIndex 构建（与 restorer 共享实现，spec 2026-12-07）
+  const index = createPageTextIndex(searchRoot)
+  const { textNodes, fullText, cumulativeOffsets } = index
   // Map 索引替代 Array.indexOf：O(E×N) → O(N)（issue #91 B1）
   const nodeIndex = new Map<Text, number>()
   textNodes.forEach((n, i) => nodeIndex.set(n, i))
