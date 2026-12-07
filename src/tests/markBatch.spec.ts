@@ -54,4 +54,11 @@ describe('applyMarkBatch', () => {
     expect(changed).toBe(false)
     expect(applied).toBe(0)
   })
+
+  it('空 patch 不计入 applied 也不触发 changed', () => {
+    const s = store()
+    const { changed, applied } = applyMarkBatch(s, [{ id: 'x1', url: 'https://a.com', updates: {} }])
+    expect(changed).toBe(false)
+    expect(applied).toBe(0)
+  })
 })

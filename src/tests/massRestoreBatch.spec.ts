@@ -36,7 +36,7 @@ function makeMark(overrides = {}) {
     text: 'beta gamma',
     note: '',
     color: '#FFFF00',
-    title: '',
+    title: '', // 保持空标题：jsdom document.title 为空时 backfill 静默，detailCalls===0 断言不依赖此字段；若未来测试设置 document.title，应改用 truthy title 防止 backfill 干扰
     rangySerialized: 'invalid-path',
     createdAt: Date.now(),
     ...overrides,

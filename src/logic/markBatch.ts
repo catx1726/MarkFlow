@@ -15,9 +15,13 @@ export function applyMarkBatch(
   updates: MarkBatchUpdate[],
 ): { changed: boolean, applied: number } {
   let applied = 0
+  // 同一 (url, id) 在批内重复出现时后者覆盖前者（last-wins）；上游 pendingUpdates 为 Map，天然去重
   for (const { url, id, updates: patch } of updates) {
     const list = store[url]
     if (!list)
+      continue
+    // 空 patch 视为未应用：避免无变化的整库重写（PR 审查 Minor #1）
+    if (Object.keys(patch).length === 0)
       continue
     const index = list.findIndex(m => m.id === id)
     if (index === -1)

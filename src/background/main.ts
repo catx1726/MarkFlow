@@ -71,6 +71,15 @@ let previousTabId = 0
 // 写操作队列，用于序列化对 marksByUrl 和 tagsMetadata 的并发写操作
 let writeQueue: Promise<unknown> = Promise.resolve()
 
+// 写完成后的侧边栏刷新广播：去抖 300ms——批量写场景（P0-A）下
+// 一次 pass 只广播一次，避免每写一次触发 sidepanel 全量拉取 + 渲染
+// （spec 2026-12-07 P0-B）
+const debouncedRefreshBroadcast = debounce(() => {
+  browser.runtime.sendMessage({ type: 'refresh-sidepanel-data' }).catch(() => {})
+}, 300)
+
+// 并发不变量：队列项在「读取/拷贝 marksByUrl.value」与「重新赋值」之间不得 await
+// （JS 单线程原子性依赖此约定）；purgeTombstones 的读-写段同理必须保持同步原子。
 function enqueueWrite<T>(writeFn: () => Promise<T>): Promise<T> {
   // 即使前一个写操作失败，当前写操作也要继续排队执行，确保序列化不被破坏
   const result = writeQueue.then(() => writeFn(), () => writeFn())
@@ -79,7 +88,7 @@ function enqueueWrite<T>(writeFn: () => Promise<T>): Promise<T> {
     return undefined
   })
   result.then(
-    () => { browser.runtime.sendMessage({ type: 'refresh-sidepanel-data' }).catch(() => {}) },
+    () => { debouncedRefreshBroadcast() },
     (error) => {
       console.error('[enqueueWrite] Broadcast skipped due to write failure:', error)
     },
