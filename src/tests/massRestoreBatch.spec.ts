@@ -36,6 +36,7 @@ function makeMark(overrides = {}) {
     text: 'beta gamma',
     note: '',
     color: '#FFFF00',
+    title: '',
     rangySerialized: 'invalid-path',
     createdAt: Date.now(),
     ...overrides,
@@ -107,5 +108,39 @@ describe('mass restore batch writes (P0-A)', () => {
     expect(updates).toHaveLength(3)
     for (const u of updates)
       expect(u.updates.restoreFailedAt).toEqual(expect.any(Number))
+  })
+
+  it('序列化未变化且无失败标记的成功恢复应跳过写库（no-op skip）', async () => {
+    const { sendMessage } = await import('webext-bridge/content-script')
+    const { invalidateSearchContextCache } = await import('~/logic/search')
+    vi.mocked(sendMessage).mockReset()
+    vi.mocked(sendMessage).mockImplementation(async () => ({ success: true }))
+    // 直接调用 restoreBySearch 前失效 pass 级搜索缓存：缓存为模块级单例，
+    // 前序测试遗留的 context 持有已被 setupDom 替换而脱离 DOM 的文本节点，
+    // 会让序列化 root 包含性校验失败（生产路径由 restoreHighlights 入口失效）
+    invalidateSearchContextCache()
+    // 构造：真实序列化 + 无 restoreFailedAt；直接调用 restoreBySearch，
+    // 搜索成功且 newSerialized === mark.rangySerialized → 不产生 pendingUpdates 条目
+    const p = document.querySelector('p') as HTMLElement
+    const range = rangy.createRange()
+    const textNode = p.firstChild as Text
+    const start = (p.textContent || '').indexOf('beta gamma')
+    range.setStart(textNode, start)
+    range.setEnd(textNode, start + 'beta gamma'.length)
+    const applier = rangy.createClassApplier('webext-highlight-skip1', {
+      elementTagName: 'span',
+      elementAttributes: { style: 'background-color: yellow' },
+    })
+    applier.applyToRange(range) // 先应用，模拟已恢复的 DOM 状态
+    // 持久化序列化发生在高亮应用之后（restoreBySearch 成功路径同为 post-wrap
+    // 序列化），故 realSer 必须在 wrap 后采集才能表达「位置未变化」
+    const realSer = rangy.serializeRange(range, true, undefined)
+    const mark = makeMark({ id: 'skip1', rangySerialized: realSer })
+    const pending = new Map()
+    const success = await (restorer as any).restoreBySearch(mark, undefined, pending)
+    expect(success).toBe(true)
+    expect(pending.size).toBe(0)
+    const batchCalls = vi.mocked(sendMessage).mock.calls.filter(([t]) => t === 'update-marks-batch')
+    expect(batchCalls.length).toBe(0)
   })
 })

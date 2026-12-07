@@ -17,16 +17,11 @@ import {
   stripHighlights,
 } from '~/logic/dom'
 import { type Candidate, findCandidateElements, findCandidateElementsInRoots, invalidateSearchContextCache } from '~/logic/search'
+import type { MarkBatchUpdate } from '~/logic/markBatch'
 
 const L1_SIMILARITY_THRESHOLD = 95
 const CONTEXT_SIMILARITY_THRESHOLD = 80
 const L3_SIMILARITY_THRESHOLD = 75
-
-export interface PendingMarkUpdate {
-  id: string
-  url: string
-  updates: Record<string, any>
-}
 
 /**
  * 采集并报告高亮恢复失败的元数据。
@@ -169,7 +164,7 @@ export class HighlightRestorer {
   private async applyMarksTwoPhases(marks: Mark[], scopeRoots?: Element[]) {
     const failedMarks: Mark[] = []
     // P0-A 批量写合并：pass 内所有 storage 更新收集后一次性提交，消除每标记 1-2 次整库 JSON 写（MRI 放大器 A3，spec 2026-12-07 P0-A）
-    const pendingUpdates = new Map<string, PendingMarkUpdate>()
+    const pendingUpdates = new Map<string, MarkBatchUpdate>()
 
     // 第一阶段：快速路径 (Path Only) - 极速尝试 Rangy 路径，不进行任何耗时的搜索
     for (const mark of marks) {
@@ -210,39 +205,44 @@ export class HighlightRestorer {
     const restoredSnapshot = new Set(this.state.restoredMarkIds)
     const marksToSearch = failedMarks.filter(m => !restoredSnapshot.has(m.id))
 
-    for (let i = 0; i < marksToSearch.length; i++) {
-      const mark = marksToSearch[i]
-      // 双重检查：循环过程中可能被其他路径恢复
-      if (this.state.restoredMarkIds.has(mark.id))
-        continue
+    try {
+      for (let i = 0; i < marksToSearch.length; i++) {
+        const mark = marksToSearch[i]
+        // 双重检查：循环过程中可能被其他路径恢复
+        if (this.state.restoredMarkIds.has(mark.id))
+          continue
 
-      // 增量模式不穿透 Shadow DOM（MutationObserver 不观察 shadow root 内部变更）：
-      // shadow 标记直接跳过整轮兜底——不搜索、不写冷却、不上报 restoreFailedAt
-      // （未尝试 ≠ 失败），由全量重验兜底（PR #92 CR Blocking #2）
-      if (scopeRoots && mark.shadowHostSelector)
-        continue
+        // 增量模式不穿透 Shadow DOM（MutationObserver 不观察 shadow root 内部变更）：
+        // shadow 标记直接跳过整轮兜底——不搜索、不写冷却、不上报 restoreFailedAt
+        // （未尝试 ≠ 失败），由全量重验兜底（PR #92 CR Blocking #2）
+        if (scopeRoots && mark.shadowHostSelector)
+          continue
 
-      const success = await this.restoreBySearch(mark, scopeRoots, pendingUpdates)
-      if (!success) {
-        pendingUpdates.set(mark.id, {
-          id: mark.id,
-          url: mark.url,
-          updates: { restoreFailedAt: Date.now() },
-        })
+        const success = await this.restoreBySearch(mark, scopeRoots, pendingUpdates)
+        if (!success) {
+          pendingUpdates.set(mark.id, {
+            id: mark.id,
+            url: mark.url,
+            updates: { restoreFailedAt: Date.now() },
+          })
+        }
+
+        // 每处理两个标记让出一次主线程，确保页面交互流畅
+        if (i % 2 === 0)
+          await new Promise(resolve => requestAnimationFrame(resolve))
       }
-
-      // 每处理两个标记让出一次主线程，确保页面交互流畅
-      if (i % 2 === 0)
-        await new Promise(resolve => requestAnimationFrame(resolve))
     }
-
-    // 单次批量提交（原为每标记 1-2 次消息 + 整库写）
-    if (pendingUpdates.size > 0) {
-      try {
-        await sendMessage('update-marks-batch', { updates: Array.from(pendingUpdates.values()) }, 'background')
-      }
-      catch (error) {
-        console.error('[HighlightRestorer] Batch update failed:', error)
+    finally {
+      // 单次批量提交（原为每标记 1-2 次消息 + 整库写）。
+      // finally：中途异常也冲正已累积更新，避免整批丢失（PR 审查 Important #1）。
+      // 注意批量语义：页面卸载时未冲正的更新会丢失，属有意取舍（自愈：下个 pass 重搜重写）。
+      if (pendingUpdates.size > 0) {
+        try {
+          await sendMessage('update-marks-batch', { updates: Array.from(pendingUpdates.values()) }, 'background')
+        }
+        catch (error) {
+          console.error('[HighlightRestorer] Batch update failed:', error)
+        }
       }
     }
   }
@@ -293,7 +293,7 @@ export class HighlightRestorer {
   private async restoreBySearch(
     mark: Mark,
     scopeRoots: Element[] | undefined,
-    pendingUpdates: Map<string, PendingMarkUpdate>,
+    pendingUpdates: Map<string, MarkBatchUpdate>,
   ): Promise<boolean> {
     const applier = rangy.createClassApplier(`webext-highlight-${mark.id}`, {
       elementTagName: 'span',

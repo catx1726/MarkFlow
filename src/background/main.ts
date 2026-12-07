@@ -20,6 +20,7 @@ import {
   tagsReady,
 } from '~/logic/storage'
 import { canPush, getGistById, mergeWithRemoteFile, updateGist } from '~/logic/sync'
+import { type MarkBatchUpdate, applyMarkBatch } from '~/logic/markBatch'
 import { t } from '~/logic/i18n'
 
 interface TriggerSyncPayload {
@@ -239,6 +240,26 @@ onMessage<any>('update-mark-details', async ({ data }) => {
   }
   catch (error) {
     console.error('Failed to update mark details:', error)
+    return { success: false, error: (error as Error).message }
+  }
+})
+
+onMessage<{ updates: MarkBatchUpdate[] }>('update-marks-batch', async ({ data }) => {
+  await ensureReady()
+  try {
+    let applied = 0
+    // 单次 enqueueWrite = 单次整库 storage.local 写（P0-A 写合并，spec 2026-12-07）
+    await enqueueWrite(async () => {
+      const nextStore = { ...marksByUrl.value }
+      const { changed, applied: count } = applyMarkBatch(nextStore, data.updates)
+      applied = count
+      if (changed)
+        marksByUrl.value = nextStore
+    })
+    return { success: true, applied }
+  }
+  catch (error) {
+    console.error('Failed to apply mark batch update:', error)
     return { success: false, error: (error as Error).message }
   }
 })
