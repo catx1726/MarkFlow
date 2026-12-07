@@ -43,7 +43,7 @@ describe('脏缓存容错（P1-D）', () => {
     expect(second.candidates[0].candidateElement.contains(span)).toBe(true)
   })
 
-  it('部分候选脏时跳过脏的、保留活的，不触发重建', () => {
+  it('部分候选脏时仍返回活候选（I1 起脏候选即重建，重建后与跳过等价）', () => {
     // 重复文本两处，其中一处被包裹变脏
     document.body.innerHTML = '<div><p id="a">dup target text</p></div><div><p id="b">dup target text</p></div>'
     const pb = document.querySelector('#b') as HTMLElement
@@ -66,5 +66,52 @@ describe('脏缓存容错（P1-D）', () => {
     expect(result.candidates.length).toBeGreaterThan(0)
     for (const c of result.candidates)
       expect(c.candidateElement.isConnected).toBe(true)
+  })
+
+  it('部分脏也触发重建：脏重复候选不得把 multiple 裁决翻转为 unique（I1 回归）', () => {
+    // 两处相同文本（中间隔一段无关文本使 surroundingSnippet 去重键不同），
+    // 缓存建立后一处被包裹（脏）；重建后两处活候选都应出现 → multiple
+    document.body.innerHTML = '<div><p id="a">dup target text</p></div><div><p id="sep">separator filler content</p></div><div><p id="b">dup target text</p></div>'
+    const mark = makeMark('dup target text')
+    findCandidateElements(mark, document.documentElement, 10)
+    const pa = document.querySelector('#a') as HTMLElement
+    const spanA = document.createElement('span')
+    spanA.textContent = pa.textContent
+    pa.textContent = ''
+    pa.appendChild(spanA)
+    const result = findCandidateElements(mark, document.documentElement, 10)
+    // 重建后两处活候选均在 → ambiguityLevel 'multiple'（无 clear winner 时不误自动恢复）
+    expect(result.candidates.length).toBe(2)
+    expect(result.ambiguityLevel).toBe('multiple')
+  })
+
+  it('缓存外新文本节点使 LCA 首节点 -1：计脏并重建不静默丢候选（I3 回归）', () => {
+    document.body.innerHTML = '<div><p id="a">target sentence here</p></div>'
+    const mark = makeMark('target sentence here')
+    findCandidateElements(mark, document.documentElement, 10)
+    // 缓存建立后，在 p#a 内最前面插入一个缓存中不存在的新文本节点：
+    // 原标记文本节点仍连接（isConnected 检测不触发），但 LCA 的首文本节点
+    // 变为缓存外新节点 → indexOf -1。修复前该路径静默丢弃且不重建
+    const pa = document.querySelector('#a') as HTMLElement
+    pa.insertBefore(document.createTextNode('NEW '), pa.firstChild)
+    const result = findCandidateElements(mark, document.documentElement, 10)
+    expect(result.candidates.length).toBeGreaterThan(0)
+    expect(result.candidates[0].candidateElement.isConnected).toBe(true)
+  })
+
+  it('dirtySuppressed 跨根/跨策略不重复计数（M1）——通过全脏重建行为间接锚定', () => {
+    // 该用例锚定：产生脏候选时仍恰好重建一次并返回活候选
+    // （M1 的直接断言需要导出计数器；此处锚定行为等价类）
+    document.body.innerHTML = '<div><p id="a">alpha one text</p></div><div><p id="b">beta two text</p></div>'
+    const mark = makeMark('alpha one text')
+    findCandidateElements(mark, document.documentElement, 10)
+    const pa = document.querySelector('#a') as HTMLElement
+    const spanA = document.createElement('span')
+    spanA.textContent = pa.textContent
+    pa.textContent = ''
+    pa.appendChild(spanA)
+    const result = findCandidateElements(mark, document.documentElement, 10)
+    expect(result.candidates.length).toBeGreaterThan(0)
+    expect(result.candidates[0].candidateElement.contains(spanA)).toBe(true)
   })
 })

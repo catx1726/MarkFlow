@@ -413,8 +413,11 @@ export function findCandidateElementsInRoots(mark: Mark, roots: Node[], _extLen:
     for (const root of searchRoots) {
       const context = getSearchContext(root)
       for (const strategy of strategies) {
+        // per-execute 增量（审查 M1）：dirtySuppressed 是实例累计值，跨根循环
+        // 直接累加会重复计数
+        const before = strategy.dirtySuppressed ?? 0
         const results = strategy.execute(mark, context)
-        dirtySuppressed += strategy.dirtySuppressed || 0
+        dirtySuppressed += (strategy.dirtySuppressed ?? 0) - before
         if (results.length > 0) {
           collected.push(...results)
           if (strategy.name === 'ExactMatch')
@@ -426,11 +429,13 @@ export function findCandidateElementsInRoots(mark: Mark, roots: Node[], _extLen:
   }
 
   let { candidates, dirtySuppressed } = runStrategies(roots)
-  // P1-D：脏候选过滤——缓存可能在同 pass 早前的高亮应用后失效（节点被拆分/移除）。
-  // 全脏（文本存在但候选节点全部脱离）→ 失效缓存重建一次：
-  // 宁多建一次 context 不丢候选（PR #92 CR2 Blocking #2 兜底语义保留）
+  // P1-D：脏候选过滤。dirtySuppressed > 0 即失效重建（无论是否有幸存候选）：
+  // 部分脏时仅用幸存候选裁决会让 resolveAmbiguity 看到残缺集合——重复文本场景
+  // 可能把 multiple 翻转成 unique 造成误自动恢复（审查 I1）。
+  // 成本：非重叠成功链 dirtySuppressed===0 不触发重建（P1-D 收益保留），
+  // 仅重叠/重复标记的 pass 多付一次重建（宁多建一次 context 不丢/不误判候选）。
   candidates = candidates.filter(c => c.candidateElement?.isConnected)
-  if (candidates.length === 0 && dirtySuppressed > 0) {
+  if (dirtySuppressed > 0) {
     invalidateSearchContextCache()
     const retry = runStrategies(roots)
     candidates = retry.candidates.filter(c => c.candidateElement?.isConnected)
@@ -539,6 +544,9 @@ function createCandidate(mark: Mark, matchIndex: number, matchLength: number, co
   const matchEnd = clampedIdx + matchLength
   const startNodeIdx = findTextNodeIndex(clampedIdx, cumulativeOffsets)
   const endNodeIdx = findTextNodeIndex(matchEnd - 1, cumulativeOffsets)
+  // findTextNodeIndex 未命中非陈旧信号（审查 I3 审计结论）：匹配索引源自缓存
+  // fullText 自身（indexOf/regex），按构造必落在 cumulativeOffsets 表内；
+  // -1 仅在空 root（本无可选）时可达，保持 dirty:false 不触发重建
   if (startNodeIdx === -1 || endNodeIdx === -1)
     return { candidate: null, dirty: false }
   const involvedNodes = textNodes.slice(startNodeIdx, endNodeIdx + 1)
@@ -553,7 +561,7 @@ function createCandidate(mark: Mark, matchIndex: number, matchLength: number, co
   const firstTextNodeOfLca = lcaTextNodes[0]
   const firstTextNodeIdxInGlobal = textNodes.indexOf(firstTextNodeOfLca)
   if (firstTextNodeIdxInGlobal === -1)
-    return { candidate: null, dirty: false }
+    return { candidate: null, dirty: true } // LCA 首文本节点不在缓存=缓存陈旧信号（审查 I3），计入重建门
   const lcaStartPos = cumulativeOffsets[firstTextNodeIdxInGlobal]
 
   // 精准提取当前候选位置的物理上下文

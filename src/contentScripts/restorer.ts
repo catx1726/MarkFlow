@@ -352,8 +352,15 @@ export class HighlightRestorer {
           candidate.matchIndex,
         )
         if (rangeResult) {
-          // ... 成功逻辑 ...
-          const { range } = rangeResult
+          const { range, actualText } = rangeResult
+          // P1-D 事后校验（审查 I2）：上下文缓存可能已陈旧（RAF 让出窗口内的第三方
+          // DOM 变更），实际应用文本必须与候选片段一致，否则按应用失败处理——
+          // 不持久化错误位置（ui.ts 弹窗流程存在同类预存风险面，不在本修复范围）
+          if (actualText !== candidate.displayTextSnippet) {
+            reportRestoreFailure(mark, 'Apply position mismatch', { expected: candidate.displayTextSnippet.substring(0, 30), actual: actualText.substring(0, 30) })
+            this.state.markFailed(mark.id)
+            return false
+          }
           const passIndex = ensureIndex()
           this.state.markRestored(mark.id)
           this.state.removeFromAmbiguousQueue(mark.id)
