@@ -412,8 +412,8 @@ export class HighlightRestorer {
             }
             pendingUpdates.set(mark.id, { id: mark.id, url: mark.url, updates })
           }
-          // 高亮已修改 DOM，使同 pass 内后续标记的搜索缓存失效，避免脏 context
-          invalidateSearchContextCache()
+          // P1-D：成功路径不再全局失效搜索缓存——脏候选由 search 层 isConnected
+          // 容错抑制（全脏才重建一次），连续成功链复用同一份 context
           return true
         }
         // applyPreciseHighlight 失败

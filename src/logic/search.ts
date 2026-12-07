@@ -51,18 +51,23 @@ export interface SearchContext {
 export interface SearchStrategy {
   readonly name: string
   execute: (mark: Mark, context: SearchContext) => Candidate[]
+  /** 本轮 execute 中因涉及已脱离节点而被抑制的候选数（P1-D 脏缓存容错，供重搜决策读取） */
+  dirtySuppressed?: number
 }
 
 // --- Strategies ---
 
 class ExactMatchStrategy implements SearchStrategy {
   readonly name = 'ExactMatch'
+  dirtySuppressed = 0
   execute(mark: Mark, context: SearchContext): Candidate[] {
     const { fullText } = context
     const candidates: Candidate[] = []
     let mIdx = fullText.indexOf(mark.text)
     while (mIdx !== -1) {
-      const candidate = createCandidate(mark, mIdx, mark.text.length, context)
+      const { candidate, dirty } = createCandidate(mark, mIdx, mark.text.length, context)
+      if (dirty)
+        this.dirtySuppressed++
       if (candidate) {
         candidate.similarityScore = 100
         candidates.push(candidate)
@@ -79,6 +84,7 @@ class ExactMatchStrategy implements SearchStrategy {
 
 class RegexMatchStrategy implements SearchStrategy {
   readonly name = 'RegexMatch'
+  dirtySuppressed = 0
   execute(mark: Mark, context: SearchContext): Candidate[] {
     const { fullText } = context
     const normalize = (s: string) => s.replace(/[\s\u200B]+/g, ' ').trim()
@@ -92,7 +98,9 @@ class RegexMatchStrategy implements SearchStrategy {
       const regex = new RegExp(regexSource, 'g')
       let match = regex.exec(fullText)
       while (match !== null) {
-        const candidate = createCandidate(mark, match.index, match[0].length, context)
+        const { candidate, dirty } = createCandidate(mark, match.index, match[0].length, context)
+        if (dirty)
+          this.dirtySuppressed++
         if (candidate) {
           candidate.similarityScore = 98
           candidates.push(candidate)
@@ -128,7 +136,7 @@ export class ConsensusMatchStrategy implements SearchStrategy {
       return []
     }
 
-    const candidate = createCandidate(mark, alignedRange.start, alignedRange.end - alignedRange.start, context)
+    const { candidate } = createCandidate(mark, alignedRange.start, alignedRange.end - alignedRange.start, context)
     if (candidate) {
       candidate.similarityScore = alignedRange.score
       candidate.displayTextSnippet = actualText
@@ -346,19 +354,22 @@ export class LocalAligner {
 /**
  * SearchContext pass 级缓存：同一恢复批次内多个标记、多根重搜复用同一份
  * 全文/结构边界，避免每标记重复 O(N) 全页遍历（issue #91 B1/B5）。
- * 失效时机由调用方控制（restoreHighlights 入口 + 高亮应用后）。
+ * 失效时机由调用方控制（restoreHighlights 入口 + applyMarksTwoPhases Phase 2 前）。
  *
  * 内存行为（PR #92 CR Blocking #3 设计决策）：version 不匹配时同 root 条目
  * 覆盖写（旧 fullText 立即可回收）；已从 DOM 移除的 root 条目依赖 WeakMap
  * 语义随节点引用 GC 回收；document.documentElement 等常驻 root 始终只保留
  * 最新一份，不会累积。
  *
- * 高亮应用后为何必须失效（PR #92 CR2 Blocking #2，经对照实验证实）：
- * context.textNodes 持有的是 Text 节点引用。Rangy 高亮会 split/移除原文本
- * 节点并在 span 内创建新节点——textContent 拼接（fullText）虽不变，但旧
- * 节点已脱离 DOM：findCommonAncestor 对脱离节点返回 null，直接导致后续
- * createCandidate 抛 TypeError（而非仅丢失候选）。缓存收益受损仅限"连续
- * 成功"场景，失败链（不修改 DOM）的复用收益完整保留。
+ * 缓存脏化与容错（PR #92 CR2 Blocking #2，经对照实验证实；spec 2026-12-07
+ * P1-D 重设计）：context.textNodes 持有的是 Text 节点引用。Rangy 高亮会
+ * split/移除原文本节点并在 span 内创建新节点——textContent 拼接（fullText）
+ * 虽不变，但旧节点已脱离 DOM：findCommonAncestor 对脱离节点返回 null，直接
+ * 导致 createCandidate 抛 TypeError（而非仅丢失候选）。因此不再"成功即全局
+ * 失效"：脏候选由 createCandidate 的 isConnected 检测就地抑制；仅当某次
+ * 搜索的全部候选均因脏被抑制时，findCandidateElementsInRoots 才失效缓存
+ * 重建一次（宁多建一次 context 不丢候选）。连续成功链与失败链（不修改
+ * DOM）的缓存复用收益均完整保留。
  */
 let searchCacheVersion = 0
 const searchContextCache = new WeakMap<Node, { version: number, context: SearchContext }>()
@@ -394,22 +405,35 @@ export function findCandidateElements(mark: Mark, searchRoot: Node, _extLen: num
 export function findCandidateElementsInRoots(mark: Mark, roots: Node[], _extLen: number = 10): { ambiguityLevel: AmbiguityLevel, candidates: Candidate[] } {
   // eslint-disable-next-line no-console -- [WebMarker-Search] 为线上排障诊断日志（issue #91 的标志性观测点）
   console.log(`[WebMarker-Search] Searching ID: ${mark.id}`)
-  const strategies: SearchStrategy[] = [new ExactMatchStrategy(), new RegexMatchStrategy()]
-  const candidates: Candidate[] = []
-  for (const root of roots) {
-    const context = getSearchContext(root)
-    for (const strategy of strategies) {
-      const results = strategy.execute(mark, context)
-      if (results.length > 0) {
-        if (strategy.name === 'ExactMatch') {
-          // ExactMatch 结果可直接信任，提前终止当前根的策略链
-          candidates.push(...results)
-          break
+
+  const runStrategies = (searchRoots: Node[]): { candidates: Candidate[], dirtySuppressed: number } => {
+    const strategies: SearchStrategy[] = [new ExactMatchStrategy(), new RegexMatchStrategy()]
+    const collected: Candidate[] = []
+    let dirtySuppressed = 0
+    for (const root of searchRoots) {
+      const context = getSearchContext(root)
+      for (const strategy of strategies) {
+        const results = strategy.execute(mark, context)
+        dirtySuppressed += strategy.dirtySuppressed || 0
+        if (results.length > 0) {
+          collected.push(...results)
+          if (strategy.name === 'ExactMatch')
+            break
         }
-        // 非精确匹配策略累积结果，后续统一去重和排序选择最佳
-        candidates.push(...results)
       }
     }
+    return { candidates: collected, dirtySuppressed }
+  }
+
+  let { candidates, dirtySuppressed } = runStrategies(roots)
+  // P1-D：脏候选过滤——缓存可能在同 pass 早前的高亮应用后失效（节点被拆分/移除）。
+  // 全脏（文本存在但候选节点全部脱离）→ 失效缓存重建一次：
+  // 宁多建一次 context 不丢候选（PR #92 CR2 Blocking #2 兜底语义保留）
+  candidates = candidates.filter(c => c.candidateElement?.isConnected)
+  if (candidates.length === 0 && dirtySuppressed > 0) {
+    invalidateSearchContextCache()
+    const retry = runStrategies(roots)
+    candidates = retry.candidates.filter(c => c.candidateElement?.isConnected)
   }
   // 去重键含 surroundingSnippet（绝对位置周边文本）：不同容器中相同文本+相同相对位置
   // 的候选是合法的歧义双候选，不应被 innerHTML-matchIndex 误合并（issue #91 A1 场景）
@@ -503,23 +527,33 @@ function findTextNodeIndex(charIndex: number, cumulativeOffsets: number[]): numb
   return -1
 }
 
-function createCandidate(mark: Mark, matchIndex: number, matchLength: number, context: SearchContext): Candidate | null {
+interface CandidateResult {
+  candidate: Candidate | null
+  /** 候选被抑制是否因涉及已脱离节点（缓存脏，spec 2026-12-07 P1-D） */
+  dirty: boolean
+}
+
+function createCandidate(mark: Mark, matchIndex: number, matchLength: number, context: SearchContext): CandidateResult {
   const clampedIdx = Math.max(0, matchIndex)
   const { textNodes, fullText, cumulativeOffsets } = context
   const matchEnd = clampedIdx + matchLength
   const startNodeIdx = findTextNodeIndex(clampedIdx, cumulativeOffsets)
   const endNodeIdx = findTextNodeIndex(matchEnd - 1, cumulativeOffsets)
   if (startNodeIdx === -1 || endNodeIdx === -1)
-    return null
+    return { candidate: null, dirty: false }
   const involvedNodes = textNodes.slice(startNodeIdx, endNodeIdx + 1)
   if (involvedNodes.length === 0)
-    return null
+    return { candidate: null, dirty: false }
+  // P1-D：缓存中的节点可能已被高亮应用拆分/移除——涉及任一脱离节点即脏候选，
+  // 抑制而不产出错误候选（findCommonAncestor 对脱离节点会退化为 body 级垃圾候选）
+  if (involvedNodes.some(n => !n.isConnected))
+    return { candidate: null, dirty: true }
   const lca = findCommonAncestor(involvedNodes)
   const lcaTextNodes = getAllTextNodes(lca)
   const firstTextNodeOfLca = lcaTextNodes[0]
   const firstTextNodeIdxInGlobal = textNodes.indexOf(firstTextNodeOfLca)
   if (firstTextNodeIdxInGlobal === -1)
-    return null
+    return { candidate: null, dirty: false }
   const lcaStartPos = cumulativeOffsets[firstTextNodeIdxInGlobal]
 
   // 精准提取当前候选位置的物理上下文
@@ -538,16 +572,19 @@ function createCandidate(mark: Mark, matchIndex: number, matchLength: number, co
   if (richContext.length < matchLength)
     richContext = surroundingSnippet
   return {
-    id: `${mark.id}-${clampedIdx}-${Math.random().toString(36).substring(2, 7)}`,
-    originalMarkId: mark.id,
-    originalMarkText: mark.text,
-    candidateElement: lca,
-    displayTitle: mark.contextTitle,
-    displayTextSnippet: fullText.substring(clampedIdx, matchEnd),
-    displayContext: richContext,
-    surroundingSnippet,
-    matchIndex: clampedIdx - lcaStartPos,
-    matchLength,
-    contextScore,
+    candidate: {
+      id: `${mark.id}-${clampedIdx}-${Math.random().toString(36).substring(2, 7)}`,
+      originalMarkId: mark.id,
+      originalMarkText: mark.text,
+      candidateElement: lca,
+      displayTitle: mark.contextTitle,
+      displayTextSnippet: fullText.substring(clampedIdx, matchEnd),
+      displayContext: richContext,
+      surroundingSnippet,
+      matchIndex: clampedIdx - lcaStartPos,
+      matchLength,
+      contextScore,
+    },
+    dirty: false,
   }
 }
