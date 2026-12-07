@@ -286,8 +286,10 @@ export class Highlighter {
     let surroundingSnippet = ''
 
     // P1-C 索引快路径：light DOM + body/documentElement 根索引 → O(局部) 定位，
-    // 消除每标记全页字符串物化（MRI 放大器 A2）；-1 或根不兼容回退 legacy
+    // 消除每标记全页字符串物化（MRI 放大器 A2）；差异源页面（I1）坐标口径系统性
+    // 偏差，必须整体回退 legacy，不得混用两种口径；-1 或根不兼容同样回退
     const indexCompatible = !!index
+      && !index.hasDivergentContent
       && !(root instanceof ShadowRoot)
       && (index.root === document.body || index.root === document.documentElement)
     if (index && indexCompatible) {

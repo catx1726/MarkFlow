@@ -7,6 +7,8 @@ export interface PageTextIndex {
   readonly textNodes: Text[]
   /** 累计偏移，含尾哨兵条目（length = textNodes.length + 1，供区间拉链），勿与 textNodes 朴素 zip */
   readonly cumulativeOffsets: number[]
+  // true = 页面含 script/style/noscript/template 元素、注释节点或 shadow 文本——本索引口径与 legacy textContent 口径存在系统性偏差，调用方必须整体放弃索引口径（不得混用）
+  readonly hasDivergentContent: boolean
   /** 节点的全局文本偏移；无法定位（构建后新建且无法锚定 / 不在 root 子树 / shadow 内部新建）返回 -1；已收录节点 detach 后仍返回快照偏移 */
   offsetOf: (node: Node) => number
 }
@@ -50,9 +52,19 @@ export function createPageTextIndex(root: Node): PageTextIndex {
   // 这样构建时存在的 style/script 等被过滤元素计 0，不会污染回退前缀；
   // 构建后新增元素无条目，回退时按实时文本计（其文本映射快照偏移）。
   const elementTextLen = new Map<Element, number>()
+  // I1 差异源检测（单趟、廉价）：legacy textContent 含 script/style 等过滤标签
+  // 文本与注释、不含 shadow 文本，本索引恰好相反。检测不变式：textContent 长度
+  // ≠ fullText 长度 → 存在系统性偏差；shadow 文本与其它差异源长度巧合相抵时
+  // 长度不变式失效，由种子循环内的显式 el.shadowRoot 检查兜底。
+  // 检测口径的精确性：零长的 script/style/注释对两种口径坐标均零贡献，不构成偏差。
+  const containerTextLen = (root as Element).textContent?.length ?? root.textContent?.length ?? 0
+  let hasDivergentContent = containerTextLen !== fullText.length
   const allElements = Array.from((root as ParentNode).querySelectorAll('*'))
-  for (const el of allElements)
+  for (const el of allElements) {
     elementTextLen.set(el, 0)
+    if (el.shadowRoot)
+      hasDivergentContent = true
+  }
 
   // 元素起始偏移：按文档序首次遇到该元素的祖先链时记录（= 其子树内首个文本的全局偏移）
   const elementStart = new Map<Element, number>()
@@ -113,7 +125,7 @@ export function createPageTextIndex(root: Node): PageTextIndex {
     return -1
   }
 
-  return { root, fullText, textNodes, cumulativeOffsets, offsetOf }
+  return { root, fullText, textNodes, cumulativeOffsets, hasDivergentContent, offsetOf }
 }
 
 /**

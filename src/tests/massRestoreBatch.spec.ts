@@ -139,14 +139,16 @@ describe('mass restore batch writes (P0-A)', () => {
     const realSer = rangy.serializeRange(range, true, undefined)
     const mark = makeMark({ id: 'skip1', rangySerialized: realSer })
     const pending = new Map()
-    const success = await (restorer as any).restoreBySearch(mark, undefined, pending)
+    const { createPageTextIndex } = await import('../logic/pageTextIndex')
+    // M1 懒构建：ensureIndex 以 thunk 透传（真实调用路径由 applyMarksTwoPhases 提供）
+    const success = await (restorer as any).restoreBySearch(mark, undefined, pending, () => createPageTextIndex(document.body))
     expect(success).toBe(true)
     expect(pending.size).toBe(0)
     const batchCalls = vi.mocked(sendMessage).mock.calls.filter(([t]) => t === 'update-marks-batch')
     expect(batchCalls.length).toBe(0)
   })
 
-  it('p1-C 集成：搜索恢复成功路径 domIndex 走索引（批量更新携带与 legacy 等值的 domIndex）', async () => {
+  it('索引口径与 legacy 严格等值：搜索恢复成功路径持久化 domIndex 等于 legacy 重算值（p1-C）', async () => {
     const { sendMessage } = await import('webext-bridge/content-script')
     const { DOMScanner } = await import('../logic/dom')
     document.body.innerHTML = '<h2>Sec</h2><p>indexable content paragraph with marker phrase</p>'
@@ -163,8 +165,11 @@ describe('mass restore batch writes (P0-A)', () => {
     // 断言边界处收窄为 update-marks-batch 协议载荷类型（与上方 P0-A 测试同口径）
     const updates = ((batchCalls[0] as any)[1] as { updates: Array<{ updates: Record<string, any> }> }).updates
     // 位置变化（invalid 原序列化）且相似度 100 ≥90 → 携带完整 payload 含 domIndex
-    expect(updates[0].updates.domIndex).toEqual(expect.any(Number))
-    expect(updates[0].updates.domIndex).toBeGreaterThanOrEqual(0)
-    void DOMScanner
+    // P1-C 契约：无差异源页面上索引口径与 legacy 严格等值——持久化 domIndex 必须等于 legacy 重算值
+    const spanEl = document.querySelector('.webext-highlight-ix1') as HTMLElement
+    expect(spanEl).toBeTruthy()
+    const verifyRange = rangy.createRange()
+    verifyRange.selectNodeContents(spanEl)
+    expect(updates[0].updates.domIndex).toBe(DOMScanner.calculatePreciseOffset(verifyRange as any, document.body))
   })
 })

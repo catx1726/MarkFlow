@@ -178,4 +178,25 @@ describe('createPageTextIndex', () => {
     expect(index.fullText).toBe('content text')
     expect(index.fullText.slice(12, 20)).toBe('')
   })
+
+  it('hasDivergentContent：零长差异源（空 style/空注释）判 false，空 shadow root 由显式检查兜底判 true（I1）', () => {
+    document.body.innerHTML = ''
+    const main = document.createElement('main')
+    const emptyStyle = document.createElement('style') // 零文本：两种口径坐标仍严格等值
+    const emptyComment = document.createComment('')
+    const p = document.createElement('p')
+    p.append('clean coordinates')
+    main.append(emptyStyle, emptyComment, p)
+    document.body.appendChild(main)
+    const index = createPageTextIndex(document.body)
+    expect(index.hasDivergentContent).toBe(false)
+
+    // shadow 文本与其它差异源长度巧合相抵时长度不变式失效——
+    // 显式 el.shadowRoot 检查兜底（此处空 shadow root：长度等值但存在 shadow）
+    const host = document.createElement('div')
+    host.attachShadow({ mode: 'open' })
+    document.body.appendChild(host)
+    const shadowIndex = createPageTextIndex(document.body)
+    expect(shadowIndex.hasDivergentContent).toBe(true)
+  })
 })

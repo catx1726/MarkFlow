@@ -40,4 +40,17 @@ describe('getHighlightContext index 路径与 legacy 路径一致性', () => {
     expect(result.surroundingSnippet).toBeTruthy()
     expect(result.contextLevel).toBe(7)
   })
+
+  it('含 style/注释/shadow 文本的页面：hasDivergentContent=true，索引口径整体不被采用', () => {
+    document.body.innerHTML = '<p>plain body text <style>.x{color:red}</style><!--c--></p>'
+    const host = document.createElement('div')
+    host.attachShadow({ mode: 'open' }).innerHTML = '<span>shadow text</span>'
+    document.body.appendChild(host)
+    const index = createPageTextIndex(document.body)
+    expect(index.hasDivergentContent).toBe(true)
+    // 干净页 → false
+    document.body.innerHTML = '<p>clean page text only</p>'
+    const cleanIndex = createPageTextIndex(document.body)
+    expect(cleanIndex.hasDivergentContent).toBe(false)
+  })
 })

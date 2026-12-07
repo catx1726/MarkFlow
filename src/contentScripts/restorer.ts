@@ -166,9 +166,15 @@ export class HighlightRestorer {
     const failedMarks: Mark[] = []
     // P0-A 批量写合并：pass 内所有 storage 更新收集后一次性提交，消除每标记 1-2 次整库 JSON 写（MRI 放大器 A3，spec 2026-12-07 P0-A）
     const pendingUpdates = new Map<string, MarkBatchUpdate>()
-    // P1-C：pass 级文本索引，一次构建 O(page)，消灭每标记全页物化（MRI A2）。
-    // 根恒为 body：与 legacy domIndex 的「全页文本偏移」语义一致（增量 pass 同样如此）
-    const passIndex: PageTextIndex = createPageTextIndex(document.body)
+    // P1-C：pass 级文本索引懒构建——首个消费者（validateRange 上下文计算/domIndex）触发，
+    // contentSim<95 快速失败的 pass 零成本。根恒为 body；hasDivergentContent=false 时
+    // 索引口径与 legacy textContent 口径严格等值（差异源已整体回退 legacy）。
+    const indexRef: { current: PageTextIndex | null } = { current: null }
+    const ensureIndex = (): PageTextIndex => {
+      if (!indexRef.current)
+        indexRef.current = createPageTextIndex(document.body)
+      return indexRef.current
+    }
 
     // 第一阶段：快速路径 (Path Only) - 极速尝试 Rangy 路径，不进行任何耗时的搜索
     for (const mark of marks) {
@@ -184,7 +190,7 @@ export class HighlightRestorer {
 
       try {
         const range = rangy.deserializeRange(mark.rangySerialized, root, document)
-        if (range && this.validateRange(range, mark, passIndex)) {
+        if (range && this.validateRange(range, mark, ensureIndex)) {
           applier.applyToRange(range)
           this.state.markRestored(mark.id)
           this.state.removeFromAmbiguousQueue(mark.id)
@@ -222,7 +228,7 @@ export class HighlightRestorer {
         if (scopeRoots && mark.shadowHostSelector)
           continue
 
-        const success = await this.restoreBySearch(mark, scopeRoots, pendingUpdates, passIndex)
+        const success = await this.restoreBySearch(mark, scopeRoots, pendingUpdates, ensureIndex)
         if (!success) {
           pendingUpdates.set(mark.id, {
             id: mark.id,
@@ -251,7 +257,7 @@ export class HighlightRestorer {
     }
   }
 
-  private validateRange(range: rangy.RangyRange, mark: Mark, passIndex: PageTextIndex): boolean {
+  private validateRange(range: rangy.RangyRange, mark: Mark, ensureIndex: () => PageTextIndex): boolean {
     const rangeText = range.toString().trim()
     const markText = mark.text.trim()
     const contentSim = calculateSimilarity(rangeText, markText)
@@ -260,7 +266,7 @@ export class HighlightRestorer {
       return false
 
     if (mark.surroundingSnippet) {
-      const currentContext = getHighlightContext(range, passIndex)
+      const currentContext = getHighlightContext(range, ensureIndex())
       const contextSim = calculateSimilarity(currentContext.surroundingSnippet, mark.surroundingSnippet)
       if (contextSim < CONTEXT_SIMILARITY_THRESHOLD)
         return false
@@ -298,7 +304,7 @@ export class HighlightRestorer {
     mark: Mark,
     scopeRoots: Element[] | undefined,
     pendingUpdates: Map<string, MarkBatchUpdate>,
-    passIndex: PageTextIndex,
+    ensureIndex: () => PageTextIndex,
   ): Promise<boolean> {
     const applier = rangy.createClassApplier(`webext-highlight-${mark.id}`, {
       elementTagName: 'span',
@@ -348,6 +354,7 @@ export class HighlightRestorer {
         if (rangeResult) {
           // ... 成功逻辑 ...
           const { range } = rangeResult
+          const passIndex = ensureIndex()
           this.state.markRestored(mark.id)
           this.state.removeFromAmbiguousQueue(mark.id)
 
@@ -376,15 +383,21 @@ export class HighlightRestorer {
           if (positionChanged || hadFailure) {
             const updates: Record<string, any> = { restoreFailedAt: null }
             if (positionChanged && similarity >= 90) {
-              // P1-C：domIndex 走 pass 级索引；-1（shadow/端界/未锚定）回退 legacy，
-              // 绝不持久化 -1（坐标系统不得混用）
+              // P1-C：domIndex 走 pass 级索引；差异源页面（I1）、-1（shadow/端界/
+              // 未锚定）一律回退 legacy，绝不持久化 -1 或混用坐标系统
               let newDomIndex: number
               if (root instanceof ShadowRoot) {
                 newDomIndex = DOMScanner.calculatePreciseOffset(range, root)
               }
               else {
-                const viaIndex = rangeStartOffsetInIndex(range as any, passIndex)
-                newDomIndex = viaIndex !== -1 ? viaIndex : DOMScanner.calculatePreciseOffset(range, document.body)
+                const viaIndex = !passIndex.hasDivergentContent
+                  ? rangeStartOffsetInIndex(range as any, passIndex)
+                  : -1
+                // 契约要求：持久化前内容校验（RAF 让出窗口内第三方 DOM 变更可使快照漂移）
+                const rangeText = range.toString()
+                const verified = viaIndex !== -1
+                  && passIndex.fullText.substring(viaIndex, viaIndex + rangeText.length) === rangeText
+                newDomIndex = verified ? viaIndex : DOMScanner.calculatePreciseOffset(range, document.body)
               }
               updates.text = candidate.displayTextSnippet
               updates.html = actualHtml
