@@ -75,7 +75,9 @@ describe('mass restore batch writes (P0-A)', () => {
     const detailCalls = vi.mocked(sendMessage).mock.calls.filter(([t]) => t === 'update-mark-details')
     expect(detailCalls.length).toBe(0)
     expect(batchCalls.length).toBe(1)
-    const updates = batchCalls[0][1].updates
+    // vi.mocked(sendMessage) 的 mock.calls 元素按 webext-bridge 泛型签名为 JsonValue | null，
+    // 断言边界处收窄为 update-marks-batch 协议载荷类型
+    const updates = ((batchCalls[0] as any)[1] as { updates: Array<{ id: string, updates: Record<string, any> }> }).updates
     expect(updates).toHaveLength(2)
     expect(updates.map(u => u.id).sort()).toEqual(['m1', 'm2'])
     for (const u of updates)
@@ -104,7 +106,7 @@ describe('mass restore batch writes (P0-A)', () => {
     const detailCalls = vi.mocked(sendMessage).mock.calls.filter(([t]) => t === 'update-mark-details')
     expect(detailCalls.length).toBe(0)
     expect(batchCalls.length).toBe(1)
-    const updates = batchCalls[0][1].updates
+    const updates = ((batchCalls[0] as any)[1] as { updates: Array<{ updates: Record<string, any> }> }).updates
     expect(updates).toHaveLength(3)
     for (const u of updates)
       expect(u.updates.restoreFailedAt).toEqual(expect.any(Number))

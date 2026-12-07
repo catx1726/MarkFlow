@@ -597,7 +597,7 @@ onMessage<{ updates: MarkBatchUpdate[] }>('update-marks-batch', async ({ data })
 pnpm vitest run src/tests/markBatch.spec.ts
 pnpm typecheck 2>&1 | Measure-Object -Line
 ```
-Expected: markBatch PASS；typecheck 行数 ≤ 基线 B（31 行，全部存量）。
+Expected: markBatch PASS；typecheck 行数 ≤ 基线 B（实测 29 行：存量错误 + pnpm 开销，本分支触碰文件零新增）。
 
 - [ ] **Step 2.6: 提交**
 
@@ -646,7 +646,7 @@ pnpm typecheck 2>&1 | Measure-Object -Line
 npx eslint src/background/main.ts
 pnpm vitest run src/tests/markBatch.spec.ts
 ```
-Expected: typecheck ≤ 基线 B（31 行，全部存量）；eslint 该文件 0 error。行为验证（广播次数）由 Task 7 e2e 复测覆盖。
+Expected: typecheck ≤ 基线 B（实测 29 行：存量错误 + pnpm 开销，本分支触碰文件零新增）；eslint 该文件 0 error。行为验证（广播次数）由 Task 7 e2e 复测覆盖。
 
 - [ ] **Step 3.3: 提交**
 

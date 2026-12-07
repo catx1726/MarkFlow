@@ -86,7 +86,8 @@ describe('highlightRestorer', () => {
 
     const batchCalls = vi.mocked(sendMessage).mock.calls.filter(([type]) => type === 'update-marks-batch')
     expect(batchCalls.length).toBe(1)
-    const updates = batchCalls[0][1].updates
+    // mock.calls 元素为 JsonValue | null（webext-bridge 泛型签名），断言边界处收窄
+    const updates = ((batchCalls[0] as any)[1] as { updates: Array<{ id: string, url: string, updates: { restoreFailedAt: number } }> }).updates
     expect(updates).toHaveLength(1)
     expect(updates[0]).toMatchObject({
       id: 'missing-id',
