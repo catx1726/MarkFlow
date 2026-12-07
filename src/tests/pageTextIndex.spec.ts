@@ -65,4 +65,73 @@ describe('createPageTextIndex', () => {
     expect(rangeStartOffsetInIndex(range, index)).toBe(26) // 22 + 4
     expect(DOMScanner.calculatePreciseOffset(range as any, document.body)).toBe(26)
   })
+
+  it('注释与 style 兄弟不污染回退偏移（C1 回归）', () => {
+    document.body.innerHTML = ''
+    const main = document.createElement('main')
+    const comment = document.createComment('hydration-marker')
+    const style = document.createElement('style')
+    style.textContent = '.a{color:red}'
+    const p = document.createElement('p')
+    p.append('target text here')
+    const span = document.createElement('span')
+    span.append('after text')
+    main.append(comment, style, p, span)
+    document.body.appendChild(main)
+    const index = createPageTextIndex(document.body)
+    // fullText 仅含过滤后文本：'target text here' + 'after text'
+    expect(index.fullText).toBe('target text hereafter text')
+    // 包裹 p 的文本后（模拟 rangy），新 span 内节点经回退定位 → 0
+    const wrap = document.createElement('span')
+    wrap.append('target text here')
+    p.textContent = ''
+    p.appendChild(wrap)
+    const inner = wrap.firstChild as Text
+    expect(index.offsetOf(inner)).toBe(0)
+    // span（'after text'）直收录偏移 = 16（'target text here' 为 16 字符）
+    const spanText = span.firstChild as Text
+    expect(index.offsetOf(spanText)).toBe(16)
+    // 构建后追加到 main 的新元素：回退求和需跨过 comment/style 兄弟——
+    // 同口径应为 comment(0)+style(0)+p(16)+span(10) = 26，而非 raw textContent 和 55
+    const appended = document.createElement('b')
+    appended.append('fresh')
+    main.appendChild(appended)
+    expect(index.offsetOf(appended.firstChild as Text)).toBe(26)
+  })
+
+  it('多级新建元素锚点链、shadow 内节点 -1、元素端界 -1（C2/I4 回归）', () => {
+    document.body.innerHTML = ''
+    const section = document.createElement('section')
+    const article = document.createElement('article')
+    const p = document.createElement('p')
+    const strong = document.createElement('strong')
+    strong.append('deep text payload')
+    p.appendChild(strong)
+    article.appendChild(p)
+    section.appendChild(article)
+    document.body.appendChild(section)
+    const index = createPageTextIndex(document.body)
+    // I4：已收录元素 O(1) 直查
+    expect(index.offsetOf(strong)).toBe(0)
+    expect(index.offsetOf(article)).toBe(0)
+    // 多级包裹：strong 文本包进两层新建 span，内层节点仍定位到正确全局偏移
+    const outer = document.createElement('span')
+    const inner = document.createElement('span')
+    inner.append('deep text payload')
+    strong.textContent = ''
+    strong.appendChild(outer)
+    outer.appendChild(inner)
+    const innerText = inner.firstChild as Text
+    expect(index.offsetOf(innerText)).toBe(0)
+    // shadow 内新建节点 → -1（ShadowRoot.parentNode 为 null，回退链终止）
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const shadow = host.attachShadow({ mode: 'open' })
+    const shadowText = document.createTextNode('shadow text')
+    shadow.appendChild(shadowText)
+    expect(index.offsetOf(shadowText)).toBe(-1)
+    // 元素端界 → -1（fail-safe，不返回错误偏移）
+    const rangeLike = { startContainer: p, startOffset: p.childNodes.length }
+    expect(rangeStartOffsetInIndex(rangeLike as any, index)).toBe(-1)
+  })
 })
