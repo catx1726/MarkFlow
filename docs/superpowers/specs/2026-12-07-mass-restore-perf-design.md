@@ -54,3 +54,51 @@
 - 批量写保持 writeQueue 串行语义与 enqueueWrite 失败不中断后续写的约定；
   `refresh-sidepanel-data` 消息格式不变（仅频率降低）
 - Phase 2 每两标记 RAF 让出（restorer.ts:227-228）保留，不改并发模型
+
+## As-built（实施记录，随 v0.10.0 发布）
+
+### 成本模型：每标记 → 每 pass
+
+**pass** = 一次完整的恢复尝试（页面加载、SPA 路由切换、防抖窗口内的增量 DOM 变更各触发一个 pass）。设计原则：**昂贵的全局操作按 pass 摊销，而非跟随单个标记**。
+
+```
+修复前（每标记 × 全局操作，O(标记数 × 页面)，380 标记实测）：
+  标记1: 重建全页索引 → 搜索 → 整库写库 → 广播
+  标记2: 重建全页索引 → 搜索 → 整库写库 → 广播
+  ……（索引重建 380 次、整库写 760 次、广播 760 次）
+
+修复后（每 pass × 一次，O(页面 + 标记数)）：
+  [pass 开始] 懒构建文本索引 ×1
+  标记1..380: 复用同一份索引搜索（更新只攒内存，零写盘、零广播）
+  [pass 结束] 批量写 ×1 → 广播 ×1
+```
+
+### 四层机制与消除的放大
+
+| 层 | 机制 | 消除的放大 |
+| :--- | :--- | :--- |
+| **P0-A 批量写合并** | pass 内更新攒内存 Map，pass 末 `update-marks-batch` 单次提交；`applyMarkBatch` 不可变应用（惰性按 url 拷贝），`try/finally` 保证中途异常落盘；序列化未变且无失败标记跳过 | 整库写 760 → ≤2 次 |
+| **P0-B 广播去抖** | `refresh-sidepanel-data` 300ms debounce（sidepanel 拉取式全量刷新，无写后立即读依赖） | 逐标记广播 |
+| **P1-C PageTextIndex** | pass 级文本索引懒构建，snippet/domIndex 走索引 O(局部) 查询 | 每标记全页字符串物化 |
+| **P1-D 缓存失效收敛** | 成功恢复不全局失效缓存；脏候选（involvedNodes 含 detached）就地抑制，`dirtySuppressed > 0` 才失效重建一次（每 pass 上界 1 次，计数测试锚定） | O(M×P) 索引重建 |
+
+### 正确性护栏（fail-closed 优先于快）
+
+1. **差异源门控**（`hasDivergentContent`）：页面含 script/style/注释/shadow 文本时索引口径与 legacy 口径系统性偏差 → 整体回退 legacy，坐标不混用。检测 = 长度不变式 + 显式标签/shadow 遍历（相抵时 shadow 检查必触发，联合穷尽）。
+2. **持久化前内容校验**：索引为构建时刻快照，pass 内第三方 DOM 变更可使偏移漂移——domIndex 与 snippet 均先验证 `fullText.substring(offset, offset+len) === 实际文本`，失配回退 legacy。
+3. **脏候选自愈 + 应用后比对**：搜索缓存节点被高亮拆分后候选就地抑制；`actualText !== displayTextSnippet` 即位置漂移，markFailed 冷却（两种在用策略的 snippet 均为 fullText 原始子串，严格相等无归一化误杀——契约已写入 `Candidate.displayTextSnippet` JSDoc）。
+4. **失败链退避保留**：全部失败路径统一进冷却（3s 起指数退避 30s 封顶），防止病态页循环重试（#92 语义）。
+
+### 六轮 CR 演进的关键修正（初版设计 → as-built 差异）
+
+- 循环依赖：`rangeStartOffsetInIndex` 抽为无依赖叶子模块 `textOffset.ts`（B1）
+- 批量写改不可变更新（原 Object.assign 原地修改会在 changed=false 时污染共享引用）（B2）
+- 搜索缓存失效从「成功即全局失效」→「脏候选就地抑制 + 全脏才重建」，防误裁决需 `dirtySuppressed > 0` 即重建（R3-I1）
+- snippet/domIndex 快路径均补内容校验，防 pass 内第三方文本增长导致快照偏移静默漂移（R4-B3）
+- offsetOf 过滤文本长度按字符和计（节点数当字符数为 R5 抓出的真实 bug）
+
+### 验证与边界
+
+- 302 用例全绿（新增 6 spec ≈44 用例）；六轮 AI CR 全处置（修复 15 / 论证不成立 4 / 确认安全 2 / follow-up 4）
+- 实测：恢复期间存储零写放大（+150KB → 0）、单标记搜索+应用 1–3ms、主线程空闲 99%；wall time 复测受 harness 1Hz 帧节流截断，真机验证由 PR Test Plan 承接
+- 边界：索引口径加速仅对无差异源页面生效（统一基准索引为后续优化）；pass 级索引 +7MB 堆；follow-up 四项（批量写跳过打点/backfill 显式 mock/ui.ts 弹窗校验/CHANGELOG 诊断措辞）
