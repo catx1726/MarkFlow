@@ -267,6 +267,7 @@ export class Highlighter {
    * @param range rangy 选区
    * @param index 可选 pass 级文本索引：提供且兼容时 surroundingSnippet 走索引快路径，
    *              避免每标记一次全页文本物化（spec 2026-12-07 P1-C）；-1/根不兼容自动回退 legacy。
+   *              索引快路径带内容校验（失配回退 legacy），与 restorer 持久化校验同口径。
    */
   static getHighlightContext(range: rangy.RangyRange, index?: ContextCapableIndex): {
     contextTitle: string
@@ -304,7 +305,10 @@ export class Highlighter {
       && (index.root === document.body || index.root === document.documentElement)
     if (index && indexCompatible) {
       const anchor = rangeStartOffsetInIndex(range as any, index)
-      if (anchor !== -1) {
+      // 内容校验（CR R4-B3）：anchor 相对快照可能漂移（pass 内第三方文本增长/收缩
+      // 使 live 前缀偏移），快路径切片前先验证 range 文本与快照一致——
+      // 与 restorer domIndex 路径的 verified 检查同口径，失配回退 legacy
+      if (anchor !== -1 && index.fullText.substring(anchor, anchor + rangeText.length) === rangeText) {
         const start = Math.max(0, anchor - contextLength)
         const end = Math.min(index.fullText.length, anchor + rangeText.length + contextLength)
         surroundingSnippet = index.fullText.substring(start, end)

@@ -364,6 +364,9 @@ export class HighlightRestorer {
           // 文本遍历——位置正确时严格相等；不等即位置漂移，fail-closed 不落库。
           // 未来新增策略必须保持「displayTextSnippet = fullText 原始子串」契约，
           // 否则本守卫会误杀。
+          // 口径确认（CR R4-B2）：actualText = range.toString() 无任何 trim/归一化
+          // （&nbsp;/连续空白原样保留），与 snippet 原始子串切片同口径；含空白差异
+          // 页面的真机验证由 PR Test Plan 第 5 项覆盖
           if (actualText !== candidate.displayTextSnippet) {
             reportRestoreFailure(mark, 'Apply position mismatch', { expected: candidate.displayTextSnippet.substring(0, 30), actual: actualText.substring(0, 30) })
             this.state.markFailed(mark.id)

@@ -75,6 +75,8 @@ let writeQueue: Promise<unknown> = Promise.resolve()
 // 一次 pass 只广播一次，避免每写一次触发 sidepanel 全量拉取 + 渲染
 // （spec 2026-12-07 P0-B）。失败写不调度广播，但去抖窗口内若存在前序成功写，
 // 失败 pass 仍会「搭便车」触发一次刷新——刷新幂等无害（CR R2-B1）。
+// sidepanel 为拉取式全量刷新（useSidepanelData 仅广播触发 get-all-marks，
+// 无「写后立即读」依赖）：去抖仅延迟刷新时机，不改变最终一致性（CR R4-B1）
 const debouncedRefreshBroadcast = debounce(() => {
   browser.runtime.sendMessage({ type: 'refresh-sidepanel-data' }).catch(() => {})
 }, 300)

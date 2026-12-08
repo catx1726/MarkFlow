@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import rangy from 'rangy/lib/rangy-core'
 import 'rangy/lib/rangy-classapplier'
@@ -58,6 +58,9 @@ describe('mass restore batch writes (P0-A)', () => {
     setupDom()
     state = new HighlightStateManager()
     restorer = new HighlightRestorer(state)
+  })
+  afterEach(() => {
+    document.title = ''
   })
 
   it('多个搜索恢复成功时应合并为一次 update-marks-batch，且不再逐条 update-mark-details', async () => {

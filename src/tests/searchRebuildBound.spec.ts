@@ -91,7 +91,7 @@ describe('p1-D 非重叠成功链重建次数上界（CR R1-B2 数据支撑）',
     // 基线 2（restorer passIndex + 首个搜索的 SearchContext），容忍至多 1 次重建（≤3）；
     // 每标记一次重建（≥8）即回归。invalidateSearchContextCache 为模块内局部调用，
     // 无法直接 spy，此处以其唯一可观测后果计数。
-    expect(calls.count).toBeLessThanOrEqual(3)
+    expect(calls.count, 'baseline=2: restorer passIndex + first SearchContext; >3 means unexpected rebuild').toBeLessThanOrEqual(3)
     expect(calls.count).toBeGreaterThanOrEqual(2)
   })
 })
