@@ -73,7 +73,8 @@ let writeQueue: Promise<unknown> = Promise.resolve()
 
 // 写完成后的侧边栏刷新广播：去抖 300ms——批量写场景（P0-A）下
 // 一次 pass 只广播一次，避免每写一次触发 sidepanel 全量拉取 + 渲染
-// （spec 2026-12-07 P0-B）
+// （spec 2026-12-07 P0-B）。失败写不调度广播，但去抖窗口内若存在前序成功写，
+// 失败 pass 仍会「搭便车」触发一次刷新——刷新幂等无害（CR R2-B1）。
 const debouncedRefreshBroadcast = debounce(() => {
   browser.runtime.sendMessage({ type: 'refresh-sidepanel-data' }).catch(() => {})
 }, 300)
@@ -90,7 +91,8 @@ function enqueueWrite<T>(writeFn: () => Promise<T>): Promise<T> {
   result.then(
     () => { debouncedRefreshBroadcast() },
     (error) => {
-      console.error('[enqueueWrite] Broadcast skipped due to write failure:', error)
+      // 失败写本身不调度广播；但去抖窗口内前序成功写可能仍触发一次刷新（幂等无害）
+      console.error('[enqueueWrite] Write failed (no new broadcast scheduled from this write):', error)
     },
   )
   return result
@@ -263,6 +265,8 @@ onMessage<any>('update-marks-batch', async ({ data }) => {
     // 单次 enqueueWrite = 单次整库 storage.local 写（P0-A 写合并，spec 2026-12-07）
     await enqueueWrite(async () => {
       const nextStore = { ...marksByUrl.value }
+      // 部分条目 url/id 不存在 = 标记已被并发删除：静默跳过即正确语义（删除胜过恢复），
+      // applied < updates.length 属预期，调用方无需补偿
       const { changed, applied: count } = applyMarkBatch(nextStore, updates)
       applied = count
       if (changed)

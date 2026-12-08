@@ -199,4 +199,46 @@ describe('createPageTextIndex', () => {
     const shadowIndex = createPageTextIndex(document.body)
     expect(shadowIndex.hasDivergentContent).toBe(true)
   })
+
+  it('template 内容两侧口径均零贡献，不构成差异源（CR R1-B1 确认）', () => {
+    document.body.innerHTML = ''
+    const main = document.createElement('main')
+    const tpl = document.createElement('template')
+    tpl.innerHTML = '<p>template inner content that should count nowhere</p>'
+    const p = document.createElement('p')
+    p.append('visible body text')
+    main.append(tpl, p)
+    document.body.appendChild(main)
+    const index = createPageTextIndex(document.body)
+    expect(index.hasDivergentContent).toBe(false)
+    // 全文只含可见文本；template 内容两种口径（索引过滤遍历 / textContent）均不计
+    expect(index.fullText).toBe('visible body text')
+    expect((document.body as HTMLElement).textContent).toContain('visible body text')
+    const pText = p.firstChild as Text
+    expect(index.offsetOf(pText)).toBe(0)
+  })
+
+  it('构建后新增容器内嵌 script 时回退长度仍与构建口径一致（CR R1-N1）', () => {
+    document.body.innerHTML = ''
+    const main = document.createElement('main')
+    const p = document.createElement('p')
+    p.append('anchor text')
+    main.appendChild(p)
+    document.body.appendChild(main)
+    const index = createPageTextIndex(document.body)
+    // 构建后新增容器，内嵌 script/style 与可见文本
+    const late = document.createElement('div')
+    const lateStyle = document.createElement('style')
+    lateStyle.textContent = '.late{color:blue}'
+    const lateScript = document.createElement('script')
+    lateScript.textContent = 'var x=1'
+    const lateP = document.createElement('p')
+    lateP.append('late visible')
+    late.append(lateStyle, lateScript, lateP)
+    main.appendChild(late)
+    const lateText = lateP.firstChild as Text
+    // 'late visible' 的快照口径偏移 = 11（'anchor text'），内嵌脚本/样式零贡献
+    expect(index.offsetOf(lateText)).toBe(11)
+    expect(index.fullText).toBe('anchor text')
+  })
 })

@@ -8,6 +8,7 @@ export interface PageTextIndex {
   /** 累计偏移，含尾哨兵条目（length = textNodes.length + 1，供区间拉链），勿与 textNodes 朴素 zip */
   readonly cumulativeOffsets: number[]
   // true = 页面含 script/style/noscript/template 元素、注释节点或 shadow 文本——本索引口径与 legacy textContent 口径存在系统性偏差，调用方必须整体放弃索引口径（不得混用）
+  // 注意：本字段为构建时快照；任何读取都会先触发索引构建（懒构建场景下读取即接受 O(page) 成本）
   readonly hasDivergentContent: boolean
   /** 节点的全局文本偏移；无法定位（构建后新建且无法锚定 / 不在 root 子树 / shadow 内部新建）返回 -1；已收录节点 detach 后仍返回快照偏移 */
   offsetOf: (node: Node) => number
@@ -57,7 +58,14 @@ export function createPageTextIndex(root: Node): PageTextIndex {
   // ≠ fullText 长度 → 存在系统性偏差；shadow 文本与其它差异源长度巧合相抵时
   // 长度不变式失效，由种子循环内的显式 el.shadowRoot 检查兜底。
   // 检测口径的精确性：零长的 script/style/注释对两种口径坐标均零贡献，不构成偏差。
-  const containerTextLen = (root as Element).textContent?.length ?? root.textContent?.length ?? 0
+  // template 内容两侧口径均零贡献（walker 不入 .content、textContent 不含 content），不构成差异源。
+  // 注释文本在浏览器中计入 textContent（WHATWG：Comment 的 child text content 为其
+  // data）、本索引不计——真实页面构成差异源；jsdom 的 textContent 不含注释系其
+  // 规范偏离（测试盲区，已另行记录），勿据 jsdom 行为反推本注释有误。
+  // Document.textContent 恒为 null（WHATWG），Document 根须取 documentElement 口径；
+  // 当前调用方仅传 Element/DocumentFragment（ShadowRoot），此守卫为类型严谨性兜底（CR R2-N4）
+  const rootElement = root.nodeType === Node.DOCUMENT_NODE ? (root as Document).documentElement : root
+  const containerTextLen = rootElement.textContent?.length ?? 0
   let hasDivergentContent = containerTextLen !== fullText.length
   const allElements = Array.from((root as ParentNode).querySelectorAll('*'))
   for (const el of allElements) {
@@ -98,8 +106,8 @@ export function createPageTextIndex(root: Node): PageTextIndex {
     // 文本兄弟一律按实时长度（快照锚点 + 实时局部前缀）——splitText 截短后的
     // 已收录原节点用快照长度会多算已移走的部分，live 在不变/截短/增长三情形
     // 均正确或最优；已收录元素 → 子树过滤文本和（含 0 播种）；
-    // 构建后新增文本/元素 → 实时 textContent，但构建口径排除的过滤标签
-    // （含构建后注入）零贡献；注释等非文本节点不计。
+    // 构建后新增元素 → 按过滤遍历实时计（其内嵌 script/style 子树零贡献，口径与构建一致）；
+    // 注释等非文本节点不计。
     let prefix = 0
     let cur: Node | null = node
     let parent = cur ? cur.parentNode : null
@@ -113,7 +121,7 @@ export function createPageTextIndex(root: Node): PageTextIndex {
           // 构建口径排除的标签（构建后注入同理）：对全文零贡献
           if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(tagName))
             continue
-          prefix += elementTextLen.get(sib as Element) ?? (sib.textContent || '').length
+          prefix += elementTextLen.get(sib as Element) ?? getAllTextNodes(sib).length
         }
       }
       const anchor = parent === root ? 0 : elementStart.get(parent as Element)

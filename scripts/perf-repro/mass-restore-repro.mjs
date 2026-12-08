@@ -31,8 +31,6 @@ for (let i = 0; i < MARK_COUNT; i++) {
 }
 const html = `<!doctype html><html><head><title>Mass Restore Perf Page</title></head>
 <body><main>${paragraphs.join('\n')}</main></body></html>`
-const pageFile = join(pageDir, 'big.html')
-writeFileSync(pageFile, html)
 // Chrome 内容脚本默认不注入 file:// 页面——必须走 http（manifest <all_urls> 覆盖 localhost）
 const server = createServer((_req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8')

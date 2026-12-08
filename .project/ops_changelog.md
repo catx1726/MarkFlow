@@ -142,3 +142,4 @@
 | 2026-12-07T17:22:46+08:00 | FIX | src/logic/search.ts + src/contentScripts/restorer.ts | 复审修复 I1/I2/I3/M1：脏候选即重建（防 multiple→unique 误翻转）/-1 路径计脏/应用后内容校验/跨根计数修正 | <COMMIT-SHA-UNKNOWN> | git revert <本提交> |
 | 2026-12-07T18:40:00+08:00 | PUSH+PR | fix/mass-restore-perf → origin + PR #93 | mass-restore-perf 修复完成，Driver 选择 Push+PR 收口（最终审查 Ready-to-merge，真机手工清单见 PR Test Plan） | 96c0f45 | gh pr close 93; git push origin --delete fix/mass-restore-perf |
 | 2026-12-07T19:10:00+08:00 | MERGE | fix/mass-restore-perf ← origin/main | PR #93 CHANGELOG.md 冲突解决：两侧条目均保留（2026-12-07 在上/2026-10-15 次之），合并后 39 用例全绿 | fb2640b | git revert -m 1 fb2640b |
+| 2026-12-08T11:26:35+08:00 | FIX | src/logic/pageTextIndex.ts + src/logic/markBatch.ts + src/background/main.ts + tests + scripts/perf-repro | PR #93 CR Round1/2 处置：template 零贡献测试+重建上界测试+markBatch 浅比较/契约注释+广播去抖注释修正+回退过滤口径+Document 根类型+死代码清理+注释措辞（F1-F11） | <COMMIT-SHA-UNKNOWN> | git revert <本提交> |

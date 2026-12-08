@@ -61,4 +61,17 @@ describe('applyMarkBatch', () => {
     expect(changed).toBe(false)
     expect(applied).toBe(0)
   })
+
+  it('值全部未变的 patch 不计入 applied 也不触发 changed（CR R2-B2）', () => {
+    const s = store()
+    const { changed, applied } = applyMarkBatch(s, [
+      { id: 'x1', url: 'https://a.com', updates: { rangySerialized: 's1', note: '' } },
+    ])
+    expect(changed).toBe(false)
+    expect(applied).toBe(0)
+    // 部分变化仍计数
+    const r2 = applyMarkBatch(s, [{ id: 'x1', url: 'https://a.com', updates: { rangySerialized: 's1', note: 'changed' } }])
+    expect(r2.changed).toBe(true)
+    expect(r2.applied).toBe(1)
+  })
 })

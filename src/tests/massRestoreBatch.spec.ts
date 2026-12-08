@@ -36,13 +36,15 @@ function makeMark(overrides = {}) {
     text: 'beta gamma',
     note: '',
     color: '#FFFF00',
-    title: '', // 保持空标题：jsdom document.title 为空时 backfill 静默，detailCalls===0 断言不依赖此字段；若未来测试设置 document.title，应改用 truthy title 防止 backfill 干扰
+    title: '', // 空 title 防 backfill 干扰 detailCalls===0 断言（依赖 jsdom document.title 为空，见文件顶部说明）
     rangySerialized: 'invalid-path',
     createdAt: Date.now(),
     ...overrides,
   }
 }
 
+// 测试隐式依赖：jsdom 的 document.title 为空 ⇒ backfillMissingTitles 静默（restorer.spec 有专测）。
+// 若未来用例设置了 document.title，须给 makeMark 传 truthy title 防止 backfill 发出 update-mark-details。
 describe('mass restore batch writes (P0-A)', () => {
   let state: HighlightStateManager
   let restorer: HighlightRestorer

@@ -100,8 +100,8 @@ describe('脏缓存容错（P1-D）', () => {
   })
 
   it('dirtySuppressed 跨根/跨策略不重复计数（M1）——通过全脏重建行为间接锚定', () => {
-    // 该用例锚定：产生脏候选时仍恰好重建一次并返回活候选
-    // （M1 的直接断言需要导出计数器；此处锚定行为等价类）
+    // 该用例锚定：产生脏候选时重建后行为正确（重建次数由 retry-once 实现保证，
+    // 计数器未导出，此处不直接断言次数；上界测试见 searchRebuildBound.spec.ts）
     document.body.innerHTML = '<div><p id="a">alpha one text</p></div><div><p id="b">beta two text</p></div>'
     const mark = makeMark('alpha one text')
     findCandidateElements(mark, document.documentElement, 10)
