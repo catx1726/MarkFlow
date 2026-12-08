@@ -14,12 +14,6 @@ export interface PageTextIndex {
   offsetOf: (node: Node) => number
 }
 
-/** 最小结构类型：兼容 DOM Range 与 rangy RangyRange */
-export interface RangeLike {
-  startContainer: Node
-  startOffset: number
-}
-
 /**
  * pass 级全页文本索引（spec 2026-12-07 P1-C）。
  * 一次构建，validateRange/上下文 snippet/domIndex 全部走索引查询，
@@ -56,7 +50,7 @@ export function createPageTextIndex(root: Node): PageTextIndex {
   // I1 差异源检测（单趟、廉价）：legacy textContent 含 script/style 等过滤标签
   // 文本与注释、不含 shadow 文本，本索引恰好相反。检测不变式：textContent 长度
   // ≠ fullText 长度 → 存在系统性偏差；shadow 文本与其它差异源长度巧合相抵时
-  // 长度不变式失效，由种子循环内的显式 el.shadowRoot 检查兜底。
+  // 长度不变式失效，由种子循环内的显式检测（el.shadowRoot + 非零文本过滤标签）兜底。
   // 检测口径的精确性：零长的 script/style/注释对两种口径坐标均零贡献，不构成偏差。
   // template 内容两侧口径均零贡献（walker 不入 .content、textContent 不含 content），不构成差异源。
   // 注释文本在浏览器中计入 textContent（WHATWG：Comment 的 child text content 为其
@@ -72,6 +66,19 @@ export function createPageTextIndex(root: Node): PageTextIndex {
     elementTextLen.set(el, 0)
     if (el.shadowRoot)
       hasDivergentContent = true
+    // 显式检测过滤标签（CR R3-Nit）：非零文本的 script/style/noscript 独立于长度
+    // 不变式判定差异源，杜绝「过滤标签文本与 shadow 文本长度恰好相抵」的漏检路径。
+    // 零长过滤标签两侧口径零贡献（不构成偏差，I1 精确口径）；template 内容两侧
+    // 均零贡献（R1-B1 确认），均不在此列。注释节点在浏览器中由长度不变式覆盖
+    // （jsdom 不计注释系其规范偏离，见上方说明）。
+    // 相抵完备性：textContent−fullText = Σ过滤文本 + Σ注释 − Σshadow文本，长度相抵
+    // 为 0 必有 shadow 文本 > 0 → el.shadowRoot 检查必已兜底，两条显式检测互为冗余防线。
+    if (
+      (['SCRIPT', 'STYLE', 'NOSCRIPT'] as string[]).includes(el.tagName)
+      && (el.textContent || '').length > 0
+    ) {
+      hasDivergentContent = true
+    }
   }
 
   // 元素起始偏移：按文档序首次遇到该元素的祖先链时记录（= 其子树内首个文本的全局偏移）
@@ -134,23 +141,4 @@ export function createPageTextIndex(root: Node): PageTextIndex {
   }
 
   return { root, fullText, textNodes, cumulativeOffsets, hasDivergentContent, offsetOf }
-}
-
-/**
- * Range 起点在索引下的全局偏移。startContainer 为元素时取第 startOffset 个子节点定位。
- * 无法定位返回 -1（含元素端界 startOffset === childNodes.length、构建后新建且无法锚定的子树等），
- * 调用方须回退 legacy 路径，不可将 -1 落库。已收录节点所在选区不受 detach 影响（快照偏移）。
- */
-export function rangeStartOffsetInIndex(range: RangeLike, index: PageTextIndex): number {
-  const { startContainer, startOffset } = range
-  if (startContainer.nodeType === Node.TEXT_NODE) {
-    const base = index.offsetOf(startContainer)
-    return base === -1 ? -1 : base + startOffset
-  }
-  const child = startContainer.childNodes[startOffset]
-  if (child)
-    return index.offsetOf(child)
-  // 元素端界等子节点缺失场景：返回 -1 交由调用方回退 legacy 路径，
-  // 绝不返回容器起始偏移这类静默错误的值
-  return -1
 }

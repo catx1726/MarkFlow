@@ -1,6 +1,6 @@
 # Mass Restore Perf：380+ 标记大页恢复崩溃修复设计
 
-> MRI：`.temp/mri-mass-restore-perf.md` ｜ 日期：2026-12-07 ｜ 状态：待 Driver 确认
+> MRI：`docs/superpowers/specs/2026-12-07-mass-restore-perf-mri.md` ｜ 日期：2026-12-07 ｜ 状态：待 Driver 确认
 
 ## Goal
 
@@ -41,7 +41,7 @@
 - 全页物化：`src/logic/dom.ts::calculatePreciseOffset()`（90-101）、`getHighlightContext()`（281）
 - 写放大：`src/background/main.ts::enqueueWrite()`（73-87）、`update-mark-details`（221-244）
 - 广播消费：`src/sidepanel/composables/useSidepanelData.ts:44`
-- 完整根因链：`.temp/mri-mass-restore-perf.md`
+- 完整根因链：`docs/superpowers/specs/2026-12-07-mass-restore-perf-mri.md`（入库副本，原始 `.temp/mri-mass-restore-perf.md`）
 
 ## Boundaries
 

@@ -18,7 +18,8 @@ import {
 } from '~/logic/dom'
 import { type Candidate, findCandidateElements, findCandidateElementsInRoots, invalidateSearchContextCache } from '~/logic/search'
 import type { MarkBatchUpdate } from '~/logic/markBatch'
-import { type PageTextIndex, createPageTextIndex, rangeStartOffsetInIndex } from '~/logic/pageTextIndex'
+import { type PageTextIndex, createPageTextIndex } from '~/logic/pageTextIndex'
+import { rangeStartOffsetInIndex } from '~/logic/textOffset'
 
 const L1_SIMILARITY_THRESHOLD = 95
 const CONTEXT_SIMILARITY_THRESHOLD = 80
@@ -169,6 +170,8 @@ export class HighlightRestorer {
     // P1-C：pass 级文本索引懒构建——首个消费者（validateRange 上下文计算/domIndex）触发，
     // contentSim<95 快速失败的 pass 零成本。根恒为 body；hasDivergentContent=false 时
     // 索引口径与 legacy textContent 口径严格等值（差异源已整体回退 legacy）。
+    // 用对象包装而非裸闭包变量：thunk 需跨方法边界（validateRange/restoreBySearch）
+    // 读取最新构建结果，对象引用使共享状态显式可见
     const indexRef: { current: PageTextIndex | null } = { current: null }
     const ensureIndex = (): PageTextIndex => {
       if (!indexRef.current)
@@ -353,9 +356,14 @@ export class HighlightRestorer {
         )
         if (rangeResult) {
           const { range, actualText } = rangeResult
-          // P1-D 事后校验（审查 I2）：上下文缓存可能已陈旧（RAF 让出窗口内的第三方
+          // P1-D 事后校验（审查 I2/R3-B3）：上下文缓存可能已陈旧（RAF 让出窗口内的第三方
           // DOM 变更），实际应用文本必须与候选片段一致，否则按应用失败处理——
-          // 不持久化错误位置（ui.ts 弹窗流程存在同类预存风险面，不在本修复范围）
+          // 不持久化错误位置（ui.ts 弹窗流程存在同类预存风险面，不在本修复范围）。
+          // displayTextSnippet 对两种在用策略均为 fullText 原始子串（Regex 归一化仅
+          // 作用于匹配模式，match[0] 消费的仍是原文），与 actualText 同为同序 UTF-16
+          // 文本遍历——位置正确时严格相等；不等即位置漂移，fail-closed 不落库。
+          // 未来新增策略必须保持「displayTextSnippet = fullText 原始子串」契约，
+          // 否则本守卫会误杀。
           if (actualText !== candidate.displayTextSnippet) {
             reportRestoreFailure(mark, 'Apply position mismatch', { expected: candidate.displayTextSnippet.substring(0, 30), actual: actualText.substring(0, 30) })
             this.state.markFailed(mark.id)

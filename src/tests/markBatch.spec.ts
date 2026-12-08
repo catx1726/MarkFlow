@@ -74,4 +74,33 @@ describe('applyMarkBatch', () => {
     expect(r2.changed).toBe(true)
     expect(r2.applied).toBe(1)
   })
+
+  it('不可变更新：changed=true 时原数组与原 Mark 对象零触碰（CR R3-B2）', () => {
+    const s = store()
+    const originalArray = s['https://a.com']
+    const originalMark = originalArray[0]
+    applyMarkBatch(s, [{ id: 'x1', url: 'https://a.com', updates: { rangySerialized: 'new1' } }])
+    // store 已指向新数组
+    expect(s['https://a.com']).not.toBe(originalArray)
+    expect(s['https://a.com'][0]).not.toBe(originalMark)
+    expect(s['https://a.com'][0].rangySerialized).toBe('new1')
+    // 原数组与原对象完好
+    expect(originalArray[0]).toBe(originalMark)
+    expect(originalMark.rangySerialized).toBe('s1')
+    expect(originalArray.length).toBe(2)
+  })
+
+  it('changed=false 时原 store 完全零触碰（CR R3-B2）', () => {
+    const s = store()
+    const snapshot = JSON.parse(JSON.stringify(s))
+    const refs = { a: s['https://a.com'], b: s['https://b.com'] }
+    const { changed } = applyMarkBatch(s, [
+      { id: 'ghost', url: 'https://a.com', updates: { note: 'x' } },
+      { id: 'x1', url: 'https://a.com', updates: { rangySerialized: 's1' } },
+    ])
+    expect(changed).toBe(false)
+    expect(s['https://a.com']).toBe(refs.a)
+    expect(s['https://b.com']).toBe(refs.b)
+    expect(JSON.parse(JSON.stringify(s))).toEqual(snapshot)
+  })
 })

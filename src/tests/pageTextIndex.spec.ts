@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import rangy from 'rangy/lib/rangy-core'
 import { DOMScanner } from '../logic/dom'
-import { createPageTextIndex, rangeStartOffsetInIndex } from '../logic/pageTextIndex'
+import { createPageTextIndex } from '../logic/pageTextIndex'
+import { rangeStartOffsetInIndex } from '../logic/textOffset'
 
 function buildPage() {
   document.body.innerHTML = ''
@@ -198,6 +199,24 @@ describe('createPageTextIndex', () => {
     document.body.appendChild(host)
     const shadowIndex = createPageTextIndex(document.body)
     expect(shadowIndex.hasDivergentContent).toBe(true)
+  })
+
+  it('script+shadow 长度巧合相抵时显式检测仍判 divergent（CR R3-Nit）', () => {
+    document.body.innerHTML = ''
+    const host = document.createElement('div')
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.append('shadowy') // 7 字符
+    const script = document.createElement('script')
+    script.textContent = 'var ab;' // 7 字符（合法 JS，防 jsdom 求值报错），与 shadow 文本等长
+    document.body.appendChild(host)
+    document.body.appendChild(script)
+    const p = document.createElement('p')
+    p.append('text')
+    document.body.appendChild(p)
+    const index = createPageTextIndex(document.body)
+    // 长度不变式：script 文本（textContent 计入）与 shadow 文本（textContent 不计）
+    // 恰好相抵 → 主判据失效；显式 el.shadowRoot + 过滤标签检测必须兜底
+    expect(index.hasDivergentContent).toBe(true)
   })
 
   it('template 内容两侧口径均零贡献，不构成差异源（CR R1-B1 确认）', () => {

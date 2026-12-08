@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { findCandidateElements, invalidateSearchContextCache } from '../logic/search'
 
+let mkSeq = 0
 function makeMark(text: string) {
   return {
-    id: `mk-${Math.random().toString(36).slice(2, 8)}`,
+    id: `mk-${++mkSeq}`,
     url: 'https://example.com',
     text,
     note: '',

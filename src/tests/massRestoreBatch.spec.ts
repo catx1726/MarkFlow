@@ -53,6 +53,8 @@ describe('mass restore batch writes (P0-A)', () => {
     rangy.init()
   })
   beforeEach(() => {
+    // 显式守卫隐式依赖（CR R3-Nit）：backfill 静默以空 document.title 为前提
+    document.title = ''
     setupDom()
     state = new HighlightStateManager()
     restorer = new HighlightRestorer(state)

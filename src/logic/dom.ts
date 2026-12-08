@@ -7,8 +7,18 @@
  */
 
 import rangy from 'rangy/lib/rangy-core'
-import { type PageTextIndex, rangeStartOffsetInIndex } from './pageTextIndex'
+import { type TextOffsetSource, rangeStartOffsetInIndex } from './textOffset'
 import { t } from '~/logic/i18n'
+
+/**
+ * 上下文快路径所需的完整索引契约（CR R3-B1）：TextOffsetSource 定位原语之上，
+ * 补充差异源与根兼容性门槛字段。本地结构化声明避免 dom.ts 反向 import
+ * pageTextIndex（循环依赖），PageTextIndex 天然满足本接口。
+ */
+interface ContextCapableIndex extends TextOffsetSource {
+  readonly hasDivergentContent: boolean
+  readonly root: Node
+}
 
 /**
  * [DOMScanner] 负责 DOM 树的递归遍历与查询
@@ -258,7 +268,7 @@ export class Highlighter {
    * @param index 可选 pass 级文本索引：提供且兼容时 surroundingSnippet 走索引快路径，
    *              避免每标记一次全页文本物化（spec 2026-12-07 P1-C）；-1/根不兼容自动回退 legacy。
    */
-  static getHighlightContext(range: rangy.RangyRange, index?: PageTextIndex): {
+  static getHighlightContext(range: rangy.RangyRange, index?: ContextCapableIndex): {
     contextTitle: string
     contextSelector: string
     contextLevel: number

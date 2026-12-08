@@ -86,8 +86,11 @@ describe('p1-D 非重叠成功链重建次数上界（CR R1-B2 数据支撑）',
     // 批量写单次
     const batchCalls = vi.mocked(sendMessage).mock.calls.filter(([t]) => t === 'update-marks-batch')
     expect(batchCalls.length).toBe(1)
-    // 重建次数上界：1（restorer passIndex）+ 1（首个搜索的 SearchContext）= 2；
-    // 容忍 +1（潜在的一次全脏重建），绝不允许每标记一次（≥8 即回归）
+    // 重建次数上界（CR R3-B4 数据支撑）：每次脏重建 = 缓存版本失效 = 新建
+    // SearchContext = createPageTextIndex +1，故本计数即重建次数的等价观测点：
+    // 基线 2（restorer passIndex + 首个搜索的 SearchContext），容忍至多 1 次重建（≤3）；
+    // 每标记一次重建（≥8）即回归。invalidateSearchContextCache 为模块内局部调用，
+    // 无法直接 spy，此处以其唯一可观测后果计数。
     expect(calls.count).toBeLessThanOrEqual(3)
     expect(calls.count).toBeGreaterThanOrEqual(2)
   })
