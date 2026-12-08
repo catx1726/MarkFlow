@@ -1,10 +1,10 @@
 # Unreleased
 
+# Released
+
+## [v0.10.0] - 2026-12-08
+
 ### [2026-12-08] perf(contentScripts): 恢复管线写合并与索引化，修复 380+ 标记大页崩溃 (#93)
-perf(contentScripts): 恢复管线写合并与索引化，修复 380+ 标记大页崩溃
-
-
-### [2026-12-07] perf(contentScripts): 恢复管线写合并与索引化，修复 380+ 标记大页崩溃
 perf(contentScripts): 恢复管线写合并与索引化，修复 380+ 标记大页崩溃
 
 - P0-A pass 级批量写合并：新增 `update-marks-batch` 协议与 `markBatch.ts` 合并去重，恢复 pass 内每标记 1–2 次整库写（380 标记 ≈760 次写放大）收敛为 pass 末 ≤1 次批量冲正（`try/finally` 保证中途异常也落盘；无位置变化且无失败标记的标记不落盘）
@@ -21,9 +21,6 @@ fix(contentScripts): 消除打字触发的 300ms 循环全文搜索卡顿 (#91)
 
 ### [2026-09-22] feat(sidepanel): 跳转历史回退——标记跳转后可返回跳转前位置（多级栈） (#90)
 feat(sidepanel): 跳转历史回退——标记跳转后可返回跳转前位置（多级栈）
-
-
-# Released
 
 ## [v0.9.1] - 2026-09-13
 
