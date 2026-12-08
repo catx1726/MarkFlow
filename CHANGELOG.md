@@ -10,6 +10,11 @@ perf(contentScripts): 恢复管线写合并与索引化，修复 380+ 标记大�
 - 修复前后指标（perf harness：380 失效标记、~478KB 文本大页）：修复前 restoreWallMs 180313ms（180s 封顶截断，storageGrowth +150291、长任务 1/144ms、heap 峰值 ~21.9MB）；修复后 180305ms（同封顶截断，storageGrowth 0——批量写仅在 pass 末单次冲正的直接佐证、长任务 1/131ms、heap 峰值 29.0MB）。微观点位（诊断探针实测）：修复后单标记搜索+应用 1–3ms、pass 期间主线程空闲率 99%、RAF 让出为唯一等待点。两次 wall time 均被 harness 环境的 1Hz 合成 BeginFrame 帧服务节流支配（窗口级渲染节流，与产品代码成本无关，诊断证据 .temp/diag-samples.json），基线「0.49s/标记=存储写往返」归因在该环境中无法复现证实；写次数收敛（760→≤2）由单测 massRestoreBatch.spec/restorer.spec 断言保证。复测与诊断详见 spec 收尾记录。
 - Reference: docs/superpowers/specs/2026-12-07-mass-restore-perf-design.md
 
+### [2026-10-15] fix(contentScripts): 消除打字触发的 300ms 循环全文搜索卡顿 (#91) (#92)
+fix(contentScripts): 消除打字触发的 300ms 循环全文搜索卡顿 (#91)
+
+
+
 ### [2026-09-22] feat(sidepanel): 跳转历史回退——标记跳转后可返回跳转前位置（多级栈） (#90)
 feat(sidepanel): 跳转历史回退——标记跳转后可返回跳转前位置（多级栈）
 
