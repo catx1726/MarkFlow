@@ -101,15 +101,15 @@
 
 - 302 用例全绿（新增 6 spec ≈44 用例）；六轮 AI CR 全处置（修复 15 / 论证不成立 4 / 确认安全 2 / follow-up 4）
 - 实测：恢复期间存储零写放大（+150KB → 0）、单标记搜索+应用 1–3ms、主线程空闲 99%；wall time 复测受 harness 1Hz 帧节流截断，真机验证由 PR Test Plan 承接
-- 边界：索引口径加速仅对无差异源页面生效（统一基准索引为后续优化）；pass 级索引 +7MB 堆；follow-up 四项（批量写跳过打点/backfill 显式 mock/ui.ts 弹窗校验/CHANGELOG 诊断措辞）
+- 边界：索引口径加速仅对无差异源页面生效（统一基准索引为后续优化）；pass 级索引 +7MB 堆；follow-up 四项（批量写跳过打点/backfill 显式 mock/ui.ts 弹窗校验/CHANGELOG 诊断措辞）+ **架构债一项**：整库各 context 常驻 → background 单一所有者 + 消息订阅（见 As-built 架构债声明）
 
 ### 批量缓冲的内存上界（「攒在内存」的边界分析）
 
 「pass 内攒更新」不会导致内存爆炸，理由四条：
 
 1. **攒的是更新元数据，非页面内容**——每条 `PendingMarkUpdate` 为序列化串（~400B）+ 标记文本片段 + html 快照，380 标记实测约数百 KB，与页面本身（MB 级）差两个数量级。
-2. **整库本就常驻内存**——`marksByUrl` ref 即数据库本体，旧管线同样全程驻留；批量缓冲只是给已常驻数据记一份待写差异，量级是库的线性子集。
-3. **上界有界且不叠加**——缓冲按 `mark.id` Map 去重，上界 = 该页全部标记的更新数据；pass 串行（`isRestoring` 守卫）缓冲不叠加；flush 后 Map 出界即回收。
-4. **对照旧管线：分配量没变，变的是持有时长**——旧代码每标记同样分配这些字符串（serializeRange/cloneContents），只是随写随弃；批量化的真实代价是持有时长 = pass 时长，换来消灭 760 次整库写（那才是 GB 级内存压力来源）。
+2. **上界与数据规模线性、不与页面相乘**——缓冲按 `mark.id` Map 去重，上界 = 该页全部标记的更新数据；pass 串行（`isRestoring` 守卫）缓冲不叠加；flush 后 Map 出界即回收。
+3. **对照旧管线：分配量没变，变的是持有时长**——旧代码每标记同样分配这些字符串（serializeRange/cloneContents），只是随写随弃；批量化的真实代价是持有时长 = pass 时长，换来消灭 760 次整库写（那才是 GB 级内存压力来源）。
+4. **绝对量级自证**——数百 KB 的缓冲（实测堆峰值 29MB vs 基线 21.9MB，增量主要来自 pass 级索引 +7MB）不依赖任何外部参照即有界，缓冲区本身在噪声内。
 
-实测堆峰值 29MB（基线 21.9MB），增量主要来自 pass 级索引（+7MB，见上文边界），缓冲区本身在噪声内。
+> ⚠️ **架构债声明（不能将错就错）**：「整库在各 context 常驻内存」（`marksByUrl` 全量 ref 被 storage.ts 的每个导入方 JSON.parse 驻留）本身是**不合理设计**——A3 写放大的根源即「任一单标记写 = 整库 JSON 序列化写盘 + 全 context 整库回调解析」，本 PR 的批量合并只是把错误次数从 760 降到 ≤2，并未消除「单标记写牵动整库」的错误模型。**演进方向（follow-up）**：background（service worker）单一持有整库，content script/sidepanel 走消息订阅——写路径已全部经 background 消息，读路径 `get-marks-for-url` 已按 URL 供给，需收掉的是非 background context 的整库 ref 与 storage 变更监听。此为独立架构任务，不应在本性能修复内搭车。
