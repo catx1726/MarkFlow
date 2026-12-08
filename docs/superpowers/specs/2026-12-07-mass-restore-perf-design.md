@@ -1,6 +1,6 @@
 # Mass Restore Perf：380+ 标记大页恢复崩溃修复设计
 
-> MRI：`docs/superpowers/specs/2026-12-07-mass-restore-perf-mri.md` ｜ 日期：2026-12-07 ｜ 状态：待 Driver 确认
+> MRI：`docs/superpowers/specs/2026-12-07-mass-restore-perf-mri.md` ｜ 日期：2026-12-07 ｜ 状态：已实施并随 v0.10.0 发布（2026-12-08，PR #93，六轮 CR 处置完毕）
 
 ## Goal
 
