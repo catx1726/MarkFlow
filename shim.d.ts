@@ -13,6 +13,7 @@ declare module 'webext-bridge' {
     'remove-mark-by-id': ProtocolWithReturn<{ id: string, url: string }, { success: boolean, error?: string }>
     'update-mark-note': ProtocolWithReturn<{ id: string, url: string, note: string }, { success: boolean, error?: string }>
     'update-mark-details': ProtocolWithReturn<{ id: string, url: string, note?: string, color?: string, tags?: string[], [key: string]: any }, { success: boolean, error?: string }>
+    'update-marks-batch': ProtocolWithReturn<{ updates: { id: string, url: string, updates: Record<string, any> }[] }, { success: boolean, applied?: number, error?: string }>
     'add-mark': ProtocolWithReturn<Mark, { success: boolean, error?: string }>
     'remove-mark': ProtocolWithReturn<Mark, { success: boolean, error?: string }>
     'remove-marks': ProtocolWithReturn<{ marks: any[] }, { success: boolean, error?: string }>

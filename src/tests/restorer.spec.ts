@@ -84,12 +84,15 @@ describe('highlightRestorer', () => {
 
     await restorer.restoreHighlights()
 
-    const updateCalls = vi.mocked(sendMessage).mock.calls.filter(([type]) => type === 'update-mark-details')
-    expect(updateCalls.length).toBeGreaterThan(0)
-    expect(updateCalls[0][1]).toMatchObject({
+    const batchCalls = vi.mocked(sendMessage).mock.calls.filter(([type]) => type === 'update-marks-batch')
+    expect(batchCalls.length).toBe(1)
+    // mock.calls 元素为 JsonValue | null（webext-bridge 泛型签名），断言边界处收窄
+    const updates = ((batchCalls[0] as any)[1] as { updates: Array<{ id: string, url: string, updates: { restoreFailedAt: number } }> }).updates
+    expect(updates).toHaveLength(1)
+    expect(updates[0]).toMatchObject({
       id: 'missing-id',
       url: 'https://example.com/page',
-      restoreFailedAt: expect.any(Number),
+      updates: { restoreFailedAt: expect.any(Number) },
     })
   })
 
@@ -309,7 +312,7 @@ describe('highlightRestorer', () => {
       // Pass #1 全量：host 缺失 → 失败上报 + 3s 冷却（此时未进入完成态）
       await restorer.restoreHighlights()
       const failedAfterFull = vi.mocked(sendMessage).mock.calls
-        .filter(([type, payload]: any[]) => type === 'update-mark-details' && payload?.restoreFailedAt).length
+        .filter(([type, payload]: any[]) => type === 'update-marks-batch' && payload?.updates?.some((u: any) => u.updates?.restoreFailedAt)).length
       expect(failedAfterFull).toBe(1)
 
       // Pass #2 全量（冷却内）：marksToRestore 空 → 进入完成态
@@ -331,7 +334,7 @@ describe('highlightRestorer', () => {
       expect(state.failedRestoreCooldowns.get('shadow-1')).toBe(cooldownBefore)
       // 不重复上报 restoreFailedAt
       const failedAfterIncremental = vi.mocked(sendMessage).mock.calls
-        .filter(([type, payload]: any[]) => type === 'update-mark-details' && payload?.restoreFailedAt).length
+        .filter(([type, payload]: any[]) => type === 'update-marks-batch' && payload?.updates?.some((u: any) => u.updates?.restoreFailedAt)).length
       expect(failedAfterIncremental).toBe(failedAfterFull)
     })
   })

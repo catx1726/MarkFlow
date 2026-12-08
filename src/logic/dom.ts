@@ -7,7 +7,18 @@
  */
 
 import rangy from 'rangy/lib/rangy-core'
+import { type TextOffsetSource, rangeStartOffsetInIndex } from './textOffset'
 import { t } from '~/logic/i18n'
+
+/**
+ * 上下文快路径所需的完整索引契约（CR R3-B1）：TextOffsetSource 定位原语之上，
+ * 补充差异源与根兼容性门槛字段。本地结构化声明避免 dom.ts 反向 import
+ * pageTextIndex（循环依赖），PageTextIndex 天然满足本接口。
+ */
+interface ContextCapableIndex extends TextOffsetSource {
+  readonly hasDivergentContent: boolean
+  readonly root: Node
+}
 
 /**
  * [DOMScanner] 负责 DOM 树的递归遍历与查询
@@ -252,9 +263,13 @@ export class Highlighter {
   }
 
   /**
-   * 获取高亮选区的上下文（最近的上级标题）
+   * 获取高亮选区的上下文（最近的上级标题）。
+   * @param range rangy 选区
+   * @param index 可选 pass 级文本索引：提供且兼容时 surroundingSnippet 走索引快路径，
+   *              避免每标记一次全页文本物化（spec 2026-12-07 P1-C）；-1/根不兼容自动回退 legacy。
+   *              索引快路径带内容校验（失配回退 legacy），与 restorer 持久化校验同口径。
    */
-  static getHighlightContext(range: rangy.RangyRange): {
+  static getHighlightContext(range: rangy.RangyRange, index?: ContextCapableIndex): {
     contextTitle: string
     contextSelector: string
     contextLevel: number
@@ -277,16 +292,54 @@ export class Highlighter {
     const root = startNode.getRootNode()
     const container = (root instanceof ShadowRoot) ? root : document.body
 
-    // [精益化] 使用提取出的原子偏移量计算方法
-    const index = DOMScanner.calculatePreciseOffset(range, container)
-    const containerText = container.textContent || ''
     const contextLength = 20
     const rangeText = range.toString()
     let surroundingSnippet = ''
 
-    if (index !== -1) {
-      const start = Math.max(0, index - contextLength)
-      const end = Math.min(containerText.length, index + rangeText.length + contextLength)
+    // P1-C 索引快路径：light DOM + body/documentElement 根索引 → O(局部) 定位，
+    // 消除每标记全页字符串物化（MRI 放大器 A2）；差异源页面（I1）坐标口径系统性
+    // 偏差，必须整体回退 legacy，不得混用两种口径；-1 或根不兼容同样回退
+    const indexCompatible = !!index
+      && !index.hasDivergentContent
+      && !(root instanceof ShadowRoot)
+      && (index.root === document.body || index.root === document.documentElement)
+    if (index && indexCompatible) {
+      const anchor = rangeStartOffsetInIndex(range as any, index)
+      // 内容校验（CR R4-B3）：anchor 相对快照可能漂移（pass 内第三方文本增长/收缩
+      // 使 live 前缀偏移），快路径切片前先验证 range 文本与快照一致——
+      // 与 restorer domIndex 路径的 verified 检查同口径，失配回退 legacy
+      if (anchor !== -1 && index.fullText.substring(anchor, anchor + rangeText.length) === rangeText) {
+        const start = Math.max(0, anchor - contextLength)
+        const end = Math.min(index.fullText.length, anchor + rangeText.length + contextLength)
+        surroundingSnippet = index.fullText.substring(start, end)
+        if (lastHeadingBeforeSelection) {
+          const heading = lastHeadingBeforeSelection
+          const level = Number.parseInt(heading.tagName.toLowerCase().replace('h', ''), 10)
+          return {
+            contextTitle: heading.textContent?.trim() || t('common.untitledSection'),
+            contextSelector: DOMSelector.getElementSelector(heading),
+            contextLevel: level,
+            contextOrder: allHeadings.indexOf(heading),
+            surroundingSnippet,
+          }
+        }
+        return {
+          contextTitle: t('common.uncategorizedNotes'),
+          contextSelector: 'body',
+          contextLevel: 7,
+          contextOrder: -1,
+          surroundingSnippet,
+        }
+      }
+    }
+
+    // Legacy 回退：无索引 / 根不兼容（Shadow DOM）/ 索引定位失败
+    const idx = DOMScanner.calculatePreciseOffset(range, container)
+    const containerText = container.textContent || ''
+
+    if (idx !== -1) {
+      const start = Math.max(0, idx - contextLength)
+      const end = Math.min(containerText.length, idx + rangeText.length + contextLength)
       surroundingSnippet = containerText.substring(start, end)
     }
 

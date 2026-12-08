@@ -1,7 +1,18 @@
 # Unreleased
 
+### [2026-12-07] perf(contentScripts): 恢复管线写合并与索引化，修复 380+ 标记大页崩溃
+perf(contentScripts): 恢复管线写合并与索引化，修复 380+ 标记大页崩溃
+
+- P0-A pass 级批量写合并：新增 `update-marks-batch` 协议与 `markBatch.ts` 合并去重，恢复 pass 内每标记 1–2 次整库写（380 标记 ≈760 次写放大）收敛为 pass 末 ≤1 次批量冲正（`try/finally` 保证中途异常也落盘；无位置变化且无失败标记的标记不落盘）
+- P0-B 侧边栏刷新广播去抖 300ms：批量写单次广播，消除逐标记广播风暴
+- P1-C 新增 `PageTextIndex` pass 级全页文本索引：SearchContext/context snippet/domIndex 统一走一次构建的索引，消除每标记全页文本物化；差异源门控（hasDivergentContent 回退 legacy 口径）+ 持久化前内容校验（RAF 让出窗口内 DOM 漂移防护）
+- P1-D 搜索缓存脏候选容错：成功应用不再全局失效搜索缓存，脏候选由 isConnected 就地抑制（全脏才重建一次），连续成功/失败链缓存复用收益完整保留
+- 修复前后指标（perf harness：380 失效标记、~478KB 文本大页）：修复前 restoreWallMs 180313ms（180s 封顶截断，storageGrowth +150291、长任务 1/144ms、heap 峰值 ~21.9MB）；修复后 180305ms（同封顶截断，storageGrowth 0——批量写仅在 pass 末单次冲正的直接佐证、长任务 1/131ms、heap 峰值 29.0MB）。微观点位（诊断探针实测）：修复后单标记搜索+应用 1–3ms、pass 期间主线程空闲率 99%、RAF 让出为唯一等待点。两次 wall time 均被 harness 环境的 1Hz 合成 BeginFrame 帧服务节流支配（窗口级渲染节流，与产品代码成本无关，诊断证据 .temp/diag-samples.json），基线「0.49s/标记=存储写往返」归因在该环境中无法复现证实；写次数收敛（760→≤2）由单测 massRestoreBatch.spec/restorer.spec 断言保证。复测与诊断详见 spec 收尾记录。
+- Reference: docs/superpowers/specs/2026-12-07-mass-restore-perf-design.md
+
 ### [2026-10-15] fix(contentScripts): 消除打字触发的 300ms 循环全文搜索卡顿 (#91) (#92)
 fix(contentScripts): 消除打字触发的 300ms 循环全文搜索卡顿 (#91)
+
 
 
 ### [2026-09-22] feat(sidepanel): 跳转历史回退——标记跳转后可返回跳转前位置（多级栈） (#90)

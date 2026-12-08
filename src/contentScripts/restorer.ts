@@ -17,6 +17,9 @@ import {
   stripHighlights,
 } from '~/logic/dom'
 import { type Candidate, findCandidateElements, findCandidateElementsInRoots, invalidateSearchContextCache } from '~/logic/search'
+import type { MarkBatchUpdate } from '~/logic/markBatch'
+import { type PageTextIndex, createPageTextIndex } from '~/logic/pageTextIndex'
+import { rangeStartOffsetInIndex } from '~/logic/textOffset'
 
 const L1_SIMILARITY_THRESHOLD = 95
 const CONTEXT_SIMILARITY_THRESHOLD = 80
@@ -162,6 +165,19 @@ export class HighlightRestorer {
 
   private async applyMarksTwoPhases(marks: Mark[], scopeRoots?: Element[]) {
     const failedMarks: Mark[] = []
+    // P0-A 批量写合并：pass 内所有 storage 更新收集后一次性提交，消除每标记 1-2 次整库 JSON 写（MRI 放大器 A3，spec 2026-12-07 P0-A）
+    const pendingUpdates = new Map<string, MarkBatchUpdate>()
+    // P1-C：pass 级文本索引懒构建——首个消费者（validateRange 上下文计算/domIndex）触发，
+    // contentSim<95 快速失败的 pass 零成本。根恒为 body；hasDivergentContent=false 时
+    // 索引口径与 legacy textContent 口径严格等值（差异源已整体回退 legacy）。
+    // 用对象包装而非裸闭包变量：thunk 需跨方法边界（validateRange/restoreBySearch）
+    // 读取最新构建结果，对象引用使共享状态显式可见
+    const indexRef: { current: PageTextIndex | null } = { current: null }
+    const ensureIndex = (): PageTextIndex => {
+      if (!indexRef.current)
+        indexRef.current = createPageTextIndex(document.body)
+      return indexRef.current
+    }
 
     // 第一阶段：快速路径 (Path Only) - 极速尝试 Rangy 路径，不进行任何耗时的搜索
     for (const mark of marks) {
@@ -177,7 +193,7 @@ export class HighlightRestorer {
 
       try {
         const range = rangy.deserializeRange(mark.rangySerialized, root, document)
-        if (range && this.validateRange(range, mark)) {
+        if (range && this.validateRange(range, mark, ensureIndex)) {
           applier.applyToRange(range)
           this.state.markRestored(mark.id)
           this.state.removeFromAmbiguousQueue(mark.id)
@@ -202,34 +218,49 @@ export class HighlightRestorer {
     const restoredSnapshot = new Set(this.state.restoredMarkIds)
     const marksToSearch = failedMarks.filter(m => !restoredSnapshot.has(m.id))
 
-    for (let i = 0; i < marksToSearch.length; i++) {
-      const mark = marksToSearch[i]
-      // 双重检查：循环过程中可能被其他路径恢复
-      if (this.state.restoredMarkIds.has(mark.id))
-        continue
+    try {
+      for (let i = 0; i < marksToSearch.length; i++) {
+        const mark = marksToSearch[i]
+        // 双重检查：循环过程中可能被其他路径恢复
+        if (this.state.restoredMarkIds.has(mark.id))
+          continue
 
-      // 增量模式不穿透 Shadow DOM（MutationObserver 不观察 shadow root 内部变更）：
-      // shadow 标记直接跳过整轮兜底——不搜索、不写冷却、不上报 restoreFailedAt
-      // （未尝试 ≠ 失败），由全量重验兜底（PR #92 CR Blocking #2）
-      if (scopeRoots && mark.shadowHostSelector)
-        continue
+        // 增量模式不穿透 Shadow DOM（MutationObserver 不观察 shadow root 内部变更）：
+        // shadow 标记直接跳过整轮兜底——不搜索、不写冷却、不上报 restoreFailedAt
+        // （未尝试 ≠ 失败），由全量重验兜底（PR #92 CR Blocking #2）
+        if (scopeRoots && mark.shadowHostSelector)
+          continue
 
-      const success = await this.restoreBySearch(mark, scopeRoots)
-      if (!success) {
-        await sendMessage('update-mark-details', {
-          id: mark.id,
-          url: mark.url,
-          restoreFailedAt: Date.now(),
-        } as any, 'background')
+        const success = await this.restoreBySearch(mark, scopeRoots, pendingUpdates, ensureIndex)
+        if (!success) {
+          pendingUpdates.set(mark.id, {
+            id: mark.id,
+            url: mark.url,
+            updates: { restoreFailedAt: Date.now() },
+          })
+        }
+
+        // 每处理两个标记让出一次主线程，确保页面交互流畅
+        if (i % 2 === 0)
+          await new Promise(resolve => requestAnimationFrame(resolve))
       }
-
-      // 每处理两个标记让出一次主线程，确保页面交互流畅
-      if (i % 2 === 0)
-        await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+    finally {
+      // 单次批量提交（原为每标记 1-2 次消息 + 整库写）。
+      // finally：中途异常也冲正已累积更新，避免整批丢失（PR 审查 Important #1）。
+      // 注意批量语义：页面卸载时未冲正的更新会丢失，属有意取舍（自愈：下个 pass 重搜重写）。
+      if (pendingUpdates.size > 0) {
+        try {
+          await sendMessage('update-marks-batch', { updates: Array.from(pendingUpdates.values()) }, 'background')
+        }
+        catch (error) {
+          console.error('[HighlightRestorer] Batch update failed:', error)
+        }
+      }
     }
   }
 
-  private validateRange(range: rangy.RangyRange, mark: Mark): boolean {
+  private validateRange(range: rangy.RangyRange, mark: Mark, ensureIndex: () => PageTextIndex): boolean {
     const rangeText = range.toString().trim()
     const markText = mark.text.trim()
     const contentSim = calculateSimilarity(rangeText, markText)
@@ -238,7 +269,7 @@ export class HighlightRestorer {
       return false
 
     if (mark.surroundingSnippet) {
-      const currentContext = getHighlightContext(range)
+      const currentContext = getHighlightContext(range, ensureIndex())
       const contextSim = calculateSimilarity(currentContext.surroundingSnippet, mark.surroundingSnippet)
       if (contextSim < CONTEXT_SIMILARITY_THRESHOLD)
         return false
@@ -272,7 +303,12 @@ export class HighlightRestorer {
    * @param mark 待恢复的标记
    * @param scopeRoots 增量搜索范围；缺省为全页（含 shadow 标记的 shadow root）
    */
-  private async restoreBySearch(mark: Mark, scopeRoots?: Element[]): Promise<boolean> {
+  private async restoreBySearch(
+    mark: Mark,
+    scopeRoots: Element[] | undefined,
+    pendingUpdates: Map<string, MarkBatchUpdate>,
+    ensureIndex: () => PageTextIndex,
+  ): Promise<boolean> {
     const applier = rangy.createClassApplier(`webext-highlight-${mark.id}`, {
       elementTagName: 'span',
       elementAttributes: { style: highlightDefaultStyle(mark.color, settings.value.highlightHeight) },
@@ -319,14 +355,30 @@ export class HighlightRestorer {
           candidate.matchIndex,
         )
         if (rangeResult) {
-          // ... 成功逻辑 ...
-          const { range } = rangeResult
+          const { range, actualText } = rangeResult
+          // P1-D 事后校验（审查 I2/R3-B3）：上下文缓存可能已陈旧（RAF 让出窗口内的第三方
+          // DOM 变更），实际应用文本必须与候选片段一致，否则按应用失败处理——
+          // 不持久化错误位置（ui.ts 弹窗流程存在同类预存风险面，不在本修复范围）。
+          // displayTextSnippet 对两种在用策略均为 fullText 原始子串（Regex 归一化仅
+          // 作用于匹配模式，match[0] 消费的仍是原文），与 actualText 同为同序 UTF-16
+          // 文本遍历——位置正确时严格相等；不等即位置漂移，fail-closed 不落库。
+          // 未来新增策略必须保持「displayTextSnippet = fullText 原始子串」契约，
+          // 否则本守卫会误杀。
+          // 口径确认（CR R4-B2）：actualText = range.toString() 无任何 trim/归一化
+          // （&nbsp;/连续空白原样保留），与 snippet 原始子串切片同口径；含空白差异
+          // 页面的真机验证由 PR Test Plan 第 5 项覆盖
+          if (actualText !== candidate.displayTextSnippet) {
+            reportRestoreFailure(mark, 'Apply position mismatch', { expected: candidate.displayTextSnippet.substring(0, 30), actual: actualText.substring(0, 30) })
+            this.state.markFailed(mark.id)
+            return false
+          }
+          const passIndex = ensureIndex()
           this.state.markRestored(mark.id)
           this.state.removeFromAmbiguousQueue(mark.id)
 
           const root = candidate.candidateElement.getRootNode()
           const newSerialized = rangy.serializeRange(range, true, root instanceof ShadowRoot ? root : undefined)
-          const { contextTitle, contextSelector, contextLevel, contextOrder, surroundingSnippet } = getHighlightContext(range)
+          const { contextTitle, contextSelector, contextLevel, contextOrder, surroundingSnippet } = getHighlightContext(range, passIndex)
           let shadowHostSelector: string | undefined
           if (root instanceof ShadowRoot) {
             const chain: string[] = []
@@ -343,30 +395,43 @@ export class HighlightRestorer {
           tempDiv.appendChild(content)
           const actualHtml = content.constructor === DocumentFragment ? tempDiv.innerHTML : range.toString()
 
-          if (similarity >= 90) {
-            const newDomIndex = DOMScanner.calculatePreciseOffset(range, root instanceof ShadowRoot ? root : document.body)
-            await sendMessage('update-mark-details', {
-              id: mark.id,
-              url: mark.url,
-              text: candidate.displayTextSnippet,
-              html: actualHtml,
-              rangySerialized: newSerialized,
-              shadowHostSelector: shadowHostSelector || null,
-              contextTitle,
-              contextSelector,
-              contextLevel,
-              contextOrder,
-              surroundingSnippet,
-              domIndex: newDomIndex,
-            } as any, 'background')
+          // P0-A：位置未变且无需清除失败标记 → 跳过写库（无 DOM 位置变化不落盘）
+          const positionChanged = newSerialized !== mark.rangySerialized
+          const hadFailure = mark.restoreFailedAt != null
+          if (positionChanged || hadFailure) {
+            const updates: Record<string, any> = { restoreFailedAt: null }
+            if (positionChanged && similarity >= 90) {
+              // P1-C：domIndex 走 pass 级索引；差异源页面（I1）、-1（shadow/端界/
+              // 未锚定）一律回退 legacy，绝不持久化 -1 或混用坐标系统
+              let newDomIndex: number
+              if (root instanceof ShadowRoot) {
+                newDomIndex = DOMScanner.calculatePreciseOffset(range, root)
+              }
+              else {
+                const viaIndex = !passIndex.hasDivergentContent
+                  ? rangeStartOffsetInIndex(range as any, passIndex)
+                  : -1
+                // 契约要求：持久化前内容校验（RAF 让出窗口内第三方 DOM 变更可使快照漂移）
+                const rangeText = range.toString()
+                const verified = viaIndex !== -1
+                  && passIndex.fullText.substring(viaIndex, viaIndex + rangeText.length) === rangeText
+                newDomIndex = verified ? viaIndex : DOMScanner.calculatePreciseOffset(range, document.body)
+              }
+              updates.text = candidate.displayTextSnippet
+              updates.html = actualHtml
+              updates.rangySerialized = newSerialized
+              updates.shadowHostSelector = shadowHostSelector || null
+              updates.contextTitle = contextTitle
+              updates.contextSelector = contextSelector
+              updates.contextLevel = contextLevel
+              updates.contextOrder = contextOrder
+              updates.surroundingSnippet = surroundingSnippet
+              updates.domIndex = newDomIndex
+            }
+            pendingUpdates.set(mark.id, { id: mark.id, url: mark.url, updates })
           }
-          await sendMessage('update-mark-details', {
-            id: mark.id,
-            url: mark.url,
-            restoreFailedAt: null,
-          } as any, 'background')
-          // 高亮已修改 DOM，使同 pass 内后续标记的搜索缓存失效，避免脏 context
-          invalidateSearchContextCache()
+          // P1-D：成功路径不再全局失效搜索缓存——脏候选由 search 层 isConnected
+          // 容错抑制（全脏才重建一次），连续成功链复用同一份 context
           return true
         }
         // applyPreciseHighlight 失败

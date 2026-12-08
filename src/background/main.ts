@@ -20,6 +20,7 @@ import {
   tagsReady,
 } from '~/logic/storage'
 import { canPush, getGistById, mergeWithRemoteFile, updateGist } from '~/logic/sync'
+import { type MarkBatchUpdate, applyMarkBatch } from '~/logic/markBatch'
 import { t } from '~/logic/i18n'
 
 interface TriggerSyncPayload {
@@ -70,6 +71,18 @@ let previousTabId = 0
 // 写操作队列，用于序列化对 marksByUrl 和 tagsMetadata 的并发写操作
 let writeQueue: Promise<unknown> = Promise.resolve()
 
+// 写完成后的侧边栏刷新广播：去抖 300ms——批量写场景（P0-A）下
+// 一次 pass 只广播一次，避免每写一次触发 sidepanel 全量拉取 + 渲染
+// （spec 2026-12-07 P0-B）。失败写不调度广播，但去抖窗口内若存在前序成功写，
+// 失败 pass 仍会「搭便车」触发一次刷新——刷新幂等无害（CR R2-B1）。
+// sidepanel 为拉取式全量刷新（useSidepanelData 仅广播触发 get-all-marks，
+// 无「写后立即读」依赖）：去抖仅延迟刷新时机，不改变最终一致性（CR R4-B1）
+const debouncedRefreshBroadcast = debounce(() => {
+  browser.runtime.sendMessage({ type: 'refresh-sidepanel-data' }).catch(() => {})
+}, 300)
+
+// 并发不变量：队列项在「读取/拷贝 marksByUrl.value」与「重新赋值」之间不得 await
+// （JS 单线程原子性依赖此约定）；purgeTombstones 的读-写段同理必须保持同步原子。
 function enqueueWrite<T>(writeFn: () => Promise<T>): Promise<T> {
   // 即使前一个写操作失败，当前写操作也要继续排队执行，确保序列化不被破坏
   const result = writeQueue.then(() => writeFn(), () => writeFn())
@@ -78,9 +91,10 @@ function enqueueWrite<T>(writeFn: () => Promise<T>): Promise<T> {
     return undefined
   })
   result.then(
-    () => { browser.runtime.sendMessage({ type: 'refresh-sidepanel-data' }).catch(() => {}) },
+    () => { debouncedRefreshBroadcast() },
     (error) => {
-      console.error('[enqueueWrite] Broadcast skipped due to write failure:', error)
+      // 失败写本身不调度广播；但去抖窗口内前序成功写可能仍触发一次刷新（幂等无害）
+      console.error('[enqueueWrite] Write failed (no new broadcast scheduled from this write):', error)
     },
   )
   return result
@@ -239,6 +253,31 @@ onMessage<any>('update-mark-details', async ({ data }) => {
   }
   catch (error) {
     console.error('Failed to update mark details:', error)
+    return { success: false, error: (error as Error).message }
+  }
+})
+
+onMessage<any>('update-marks-batch', async ({ data }) => {
+  await ensureReady()
+  try {
+    // onMessage 泛型受 webext-bridge JsonValue 约束（接口无隐式索引签名会报 TS2344），
+    // 沿用房规 onMessage<any> + 内部断言（与 update-mark-details 同模式）
+    const updates = (data as { updates: MarkBatchUpdate[] }).updates
+    let applied = 0
+    // 单次 enqueueWrite = 单次整库 storage.local 写（P0-A 写合并，spec 2026-12-07）
+    await enqueueWrite(async () => {
+      const nextStore = { ...marksByUrl.value }
+      // 部分条目 url/id 不存在 = 标记已被并发删除：静默跳过即正确语义（删除胜过恢复），
+      // applied < updates.length 属预期，调用方无需补偿
+      const { changed, applied: count } = applyMarkBatch(nextStore, updates)
+      applied = count
+      if (changed)
+        marksByUrl.value = nextStore
+    })
+    return { success: true, applied }
+  }
+  catch (error) {
+    console.error('Failed to apply mark batch update:', error)
     return { success: false, error: (error as Error).message }
   }
 })

@@ -73,10 +73,13 @@ describe('search logic - recursive traversal', () => {
     expect(fullText).toBe('Hello World')
   })
 
-  describe('searchContext 缓存失效必要性（PR #92 CR2 Blocking #2 对照实验）', () => {
-    it('高亮替换文本节点后：不失效的缓存导致运行时异常，失效后正常', () => {
+  describe('searchContext 脏缓存容错（PR #92 CR2 Blocking #2 语义，spec 2026-12-07 P1-D 重设计）', () => {
+    it('高亮替换文本节点后：脏缓存自愈不丢候选，显式失效重建同样正常', () => {
       // 场景：成功应用高亮后，p 内文本全部被 span 包裹——旧 Text 节点
-      // 脱离 DOM，span 内是新节点（Rangy applier 的真实 DOM 形态）
+      // 脱离 DOM，span 内是新节点（Rangy applier 的真实 DOM 形态）。
+      // P1-D 起"成功即全局失效"被移除：脏候选由 isConnected 检测就地抑制，
+      // 全脏时 search 层自动失效重建一次——CR2 Blocking #2 兜底语义
+      // （不丢候选）保留，且不再依赖调用方手动失效
       document.body.innerHTML = '<div id="c"><p>target text</p><p>other content</p></div>'
       const mark = { id: 'm1', text: 'target' } as Mark
 
@@ -86,21 +89,16 @@ describe('search logic - recursive traversal', () => {
       // 模拟高亮成功应用：旧文本节点被移除出 DOM
       const p = document.querySelector('p')!
       p.innerHTML = '<span class="webext-highlight-m2">target text</span>'
+      const spanEl = document.querySelector('.webext-highlight-m2') as HTMLElement
 
-      // 不失效（命中脏缓存）：脱离 DOM 的旧节点使后续节点定位失败。
-      // 宽松断言（不锁异常类型）：任何异常或空候选都证明脏缓存不可用
-      // ——这正是"高亮应用后必须失效"的必要性依据（PR #92 CR3 Nit 5）
-      let staleBroken = false
-      try {
-        const stale = findCandidateElements(mark, document.body)
-        staleBroken = stale.candidates.length === 0
-      }
-      catch {
-        staleBroken = true
-      }
-      expect(staleBroken).toBe(true)
+      // 脏缓存自愈：不得抛异常、不得丢失候选，且必须命中重建后的活节点
+      const healed = findCandidateElements(mark, document.body)
+      expect(healed.candidates.length).toBe(1)
+      for (const c of healed.candidates)
+        expect(c.candidateElement.isConnected).toBe(true)
+      expect(healed.candidates[0].candidateElement.contains(spanEl)).toBe(true)
 
-      // 失效重建：恢复正常
+      // 显式失效重建：恢复正常（调用方手动失效路径保留）
       invalidateSearchContextCache()
       expect(findCandidateElements(mark, document.body).candidates.length).toBe(1)
     })
