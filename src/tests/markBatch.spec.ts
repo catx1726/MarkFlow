@@ -103,4 +103,19 @@ describe('applyMarkBatch', () => {
     expect(s['https://b.com']).toBe(refs.b)
     expect(JSON.parse(JSON.stringify(s))).toEqual(snapshot)
   })
+
+  it('undefined 契约：对已存在字段是清除生效，对不存在字段是 no-op（CR R5-B1）', () => {
+    const s = store()
+    // x1.domIndex 不存在（absent）→ undefined patch = no-op 跳过
+    const r1 = applyMarkBatch(s, [{ id: 'x1', url: 'https://a.com', updates: { domIndex: undefined } }])
+    expect(r1.changed).toBe(false)
+    // 给 y1 先赋一个存在的值，再用 undefined 清除 → 正常应用
+    applyMarkBatch(s, [{ id: 'y1', url: 'https://b.com', updates: { note: 'tmp' } }])
+    const r2 = applyMarkBatch(s, [{ id: 'y1', url: 'https://b.com', updates: { note: undefined } }])
+    expect(r2.changed).toBe(true)
+    expect(r2.applied).toBe(1)
+    // 清除语义落点：store 副本值已为 undefined，且 JSON 序列化丢弃该键（「置空」表达一律用 null）
+    expect(s['https://b.com'][0].note).toBeUndefined()
+    expect(JSON.stringify(s['https://b.com'][0])).not.toContain('"note"')
+  })
 })

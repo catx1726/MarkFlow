@@ -14,6 +14,9 @@ export interface MarkBatchUpdate {
  * changed=true 时以新对象引用赋值 marksByUrl.value 触发单次 storage 写。
  * 跳过语义（CR R1-B3）：url/id 不存在的条目视为「标记已被并发删除」——
  * 静默跳过即正确行为（删除胜过恢复），调用方无需处理；applied 仅计实际应用数。
+ * undefined 契约（CR R5-B1）：patch 值不支持以 undefined 表达「清除不存在的字段」
+ * （字段不存在时 undefined patch 视为 no-op 跳过）；对已存在字段传 undefined
+ * 仍会正常应用并清除（JSON 序列化丢弃该键）。表达「置空」一律用 null。
  */
 export function applyMarkBatch(
   store: Record<string, Mark[]>,

@@ -260,4 +260,25 @@ describe('createPageTextIndex', () => {
     expect(index.offsetOf(lateText)).toBe(11)
     expect(index.fullText).toBe('anchor text')
   })
+
+  it('构建后先增 A 再增 B：B 内文本偏移按 A 的过滤文本长度累计（CR R5-B2 回归）', () => {
+    document.body.innerHTML = ''
+    const main = document.createElement('main')
+    const p = document.createElement('p')
+    p.append('anchor text')
+    main.appendChild(p)
+    document.body.appendChild(main)
+    const index = createPageTextIndex(document.body)
+    // 构建后先追加 A（4 字符），再追加 B；B 的文本偏移必须按 A 的【字符数】而非节点数累计
+    const a = document.createElement('div')
+    a.append('aaaa')
+    const b = document.createElement('div')
+    b.append('bbbb')
+    main.append(a, b)
+    const bText = b.firstChild as Text
+    // 正确：0(anchor main) + 11(p 过滤文本) + 4(A 字符数) = 15；buggy 实现（节点数）给 12
+    expect(index.offsetOf(bText)).toBe(15)
+    const aText = a.firstChild as Text
+    expect(index.offsetOf(aText)).toBe(11)
+  })
 })

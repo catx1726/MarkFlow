@@ -29,6 +29,7 @@ export interface Candidate {
   originalMarkText: string
   candidateElement: HTMLElement
   displayTitle?: string
+  /** 必须为 fullText 原始子串（restorer 的位置漂移守卫依赖严格相等，CR R4-B3/R5-N5） */
   displayTextSnippet: string
   displayContext: string
   surroundingSnippet: string
@@ -439,6 +440,11 @@ export function findCandidateElementsInRoots(mark: Mark, roots: Node[], _extLen:
     invalidateSearchContextCache()
     const retry = runStrategies(roots)
     candidates = retry.candidates.filter(c => c.candidateElement?.isConnected)
+    // retry-once 上界（CR R5-B3）：重建后仍全脏（病态 DOM：RAF 窗口内第三方持续变更）
+    // 不二次重建——防重建风暴，下个 pass 入口失效自愈；此处打点保证病态场景可观测
+    if (retry.candidates.length === 0 && (retry.dirtySuppressed ?? 0) > 0) {
+      console.warn(`[WebMarker-Search] Rebuild still all-dirty for ${mark.id}, degraded to legacy pass (rebuild bound = 1/pass)`)
+    }
   }
   // 去重键含 surroundingSnippet（绝对位置周边文本）：不同容器中相同文本+相同相对位置
   // 的候选是合法的歧义双候选，不应被 innerHTML-matchIndex 误合并（issue #91 A1 场景）

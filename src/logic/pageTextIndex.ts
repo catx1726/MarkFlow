@@ -9,6 +9,7 @@ export interface PageTextIndex {
   readonly cumulativeOffsets: number[]
   // true = 页面含 script/style/noscript/template 元素、注释节点或 shadow 文本——本索引口径与 legacy textContent 口径存在系统性偏差，调用方必须整体放弃索引口径（不得混用）
   // 注意：本字段为构建时快照；任何读取都会先触发索引构建（懒构建场景下读取即接受 O(page) 成本）
+  // dom.ts::ContextCapableIndex 为打破循环的结构化镜像声明——两处字段语义必须同步修改
   readonly hasDivergentContent: boolean
   /** 节点的全局文本偏移；无法定位（构建后新建且无法锚定 / 不在 root 子树 / shadow 内部新建）返回 -1；已收录节点 detach 后仍返回快照偏移 */
   offsetOf: (node: Node) => number
@@ -113,7 +114,9 @@ export function createPageTextIndex(root: Node): PageTextIndex {
     // 文本兄弟一律按实时长度（快照锚点 + 实时局部前缀）——splitText 截短后的
     // 已收录原节点用快照长度会多算已移走的部分，live 在不变/截短/增长三情形
     // 均正确或最优；已收录元素 → 子树过滤文本和（含 0 播种）；
-    // 构建后新增元素 → 按过滤遍历实时计（其内嵌 script/style 子树零贡献，口径与构建一致）；
+    // 构建后新增元素 → 按过滤遍历实时计其子树过滤文本【字符】和（与构建口径同基数，
+    // 内嵌 script/style 子树零贡献；CR R5-B2：曾误用 getAllTextNodes 的节点【数】，
+    // 多节点兄弟下偏移静默漂移、内容校验降级 legacy）；
     // 注释等非文本节点不计。
     let prefix = 0
     let cur: Node | null = node
@@ -128,7 +131,8 @@ export function createPageTextIndex(root: Node): PageTextIndex {
           // 构建口径排除的标签（构建后注入同理）：对全文零贡献
           if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(tagName))
             continue
-          prefix += elementTextLen.get(sib as Element) ?? getAllTextNodes(sib).length
+          prefix += elementTextLen.get(sib as Element)
+          ?? getAllTextNodes(sib).reduce((sum, n) => sum + (n.textContent || '').length, 0)
         }
       }
       const anchor = parent === root ? 0 : elementStart.get(parent as Element)
