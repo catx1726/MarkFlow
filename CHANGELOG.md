@@ -1,5 +1,9 @@
 # Unreleased
 
+### [2026-12-08] perf(contentScripts): 恢复管线写合并与索引化，修复 380+ 标记大页崩溃 (#93)
+perf(contentScripts): 恢复管线写合并与索引化，修复 380+ 标记大页崩溃
+
+
 ### [2026-12-07] perf(contentScripts): 恢复管线写合并与索引化，修复 380+ 标记大页崩溃
 perf(contentScripts): 恢复管线写合并与索引化，修复 380+ 标记大页崩溃
 
