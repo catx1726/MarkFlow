@@ -112,4 +112,6 @@
 3. **对照旧管线：分配量没变，变的是持有时长**——旧代码每标记同样分配这些字符串（serializeRange/cloneContents），只是随写随弃；批量化的真实代价是持有时长 = pass 时长，换来消灭 760 次整库写（那才是 GB 级内存压力来源）。
 4. **绝对量级自证**——数百 KB 的缓冲（实测堆峰值 29MB vs 基线 21.9MB，增量主要来自 pass 级索引 +7MB）不依赖任何外部参照即有界，缓冲区本身在噪声内。
 
-> ⚠️ **架构债声明（不能将错就错）**：「整库在各 context 常驻内存」（`marksByUrl` 全量 ref 被 storage.ts 的每个导入方 JSON.parse 驻留）本身是**不合理设计**——A3 写放大的根源即「任一单标记写 = 整库 JSON 序列化写盘 + 全 context 整库回调解析」，本 PR 的批量合并只是把错误次数从 760 降到 ≤2，并未消除「单标记写牵动整库」的错误模型。**演进方向（follow-up）**：background（service worker）单一持有整库，content script/sidepanel 走消息订阅——写路径已全部经 background 消息，读路径 `get-marks-for-url` 已按 URL 供给，需收掉的是非 background context 的整库 ref 与 storage 变更监听。此为独立架构任务，不应在本性能修复内搭车。
+> ⚠️ **架构债声明（范围经核实修正，2026-12-08）**：整库常驻内存的实际范围**仅限 3 个单实例扩展页**（popup/sidepanel/options）——content script 对 storage 的导入全部为 `import type`（编译期擦除，构建产物 `dist/contentScripts/index.global.js` 中 `marks-by-url-storage` 出现 0 次，恢复走 `get-marks-for-url` 按 URL 供给），**每标签页乘数并不存在**。background 持有整库是所有者/写者的正当职责。
+> 债务的实质：① 3 个扩展页各驻留一份整库（heavy user ~0.5-1MB × 3）+ 每次写各触发一次整库 JSON.parse（P0-A 后已从 760 次/pass 降到 ≤2 次/pass）；② sidepanel 把共享 storage ref 当 view-model 用（useSidepanelData 灌值 + watch 重建树 + 动作快照读取）——双源状态是 2026-05-27 storage race condition 事故的根源类。
+> **核算结论（2026-12-08）**：重构成本为 sidepanel 数据流解耦（~8-10 文件，含 UI 最复杂区与测试基建重写，1-2 session 量级）；收益在性能维度已被 P0-A 大幅前置兑现（写放大已斩断、parse 频次已从崩溃级降到噪声级），剩余为架构清晰度与消灭双源状态。**决策：独立排期、不搭车**，触发时机为下次 sidepanel 数据流相关开发时顺带手术。
