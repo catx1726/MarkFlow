@@ -1,5 +1,11 @@
 # Unreleased
 
+### [2026-12-08] fix(search): 修复同段落多标记恢复失败——候选 LCA live 文本校验
+fix(search): 修复同段落多标记恢复失败——候选 LCA live 文本校验
+
+- v0.10.0 回归：P1-D 缓存收敛后，同段落第 2+ 个标记的候选 LCA 落到前序标记高亮 span 上，matchIndex 基于旧枚举偏移导致 applyPreciseHighlight 越界（'Apply highlight failed'）→ 冷却 → 恢复容易失败
+- 修复：createCandidate 增加 LCA live 文本校验（substring(matchIndex, +matchLength) ≠ fullText 切片即判脏），走既有失效重建自愈；回归测试 repro-v100-failures.spec.ts（8 标记密集同段落 + 中英混排 + 嵌套内联，全恢复）
+
 # Released
 
 ## [v0.10.0] - 2026-12-08
