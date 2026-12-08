@@ -96,6 +96,7 @@
 - 搜索缓存失效从「成功即全局失效」→「脏候选就地抑制 + 全脏才重建」，防误裁决需 `dirtySuppressed > 0` 即重建（R3-I1）
 - snippet/domIndex 快路径均补内容校验，防 pass 内第三方文本增长导致快照偏移静默漂移（R4-B3）
 - offsetOf 过滤文本长度按字符和计（节点数当字符数为 R5 抓出的真实 bug）
+- **v0.10.0 真机热修（发布后回归）**：P1-D 移除「成功即失效」后，同段落第 2+ 个标记的候选 LCA 落到前序标记的高亮 span 上、matchIndex 仍基于旧枚举偏移——容器与偏移错位使 applyPreciseHighlight 越界返回 null（'Apply highlight failed'）→ 冷却 →「恢复容易失败」。isConnected 脏检测抓不到此类（旧节点仍连接）。修复：createCandidate 增加 **LCA live 文本校验**（`lcaTextNodes` 零额外遍历），`substring(matchIndex, +matchLength) ≠ fullText 切片` 即判脏 → 走既有重建自愈；回归测试 repro-v100-failures.spec.ts（8 标记密集同段落 + 中英混排 + 嵌套内联，全恢复）
 
 ### 验证与边界
 

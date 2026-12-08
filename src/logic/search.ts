@@ -569,6 +569,17 @@ function createCandidate(mark: Mark, matchIndex: number, matchLength: number, co
   if (firstTextNodeIdxInGlobal === -1)
     return { candidate: null, dirty: true } // LCA 首文本节点不在缓存=缓存陈旧信号（审查 I3），计入重建门
   const lcaStartPos = cumulativeOffsets[firstTextNodeIdxInGlobal]
+  const lcaRelIdx = clampedIdx - lcaStartPos
+  // 陈旧内容校验（v0.10.0 真机回归修复）：isConnected 抓不到「connected-but-stale」——
+  // 同段落前序标记的高亮 span 会让 LCA 落到 span 上，而 matchIndex（= clampedIdx −
+  // lcaStartPos）仍基于旧枚举偏移，容器与偏移错位导致 applyPreciseHighlight 越界
+  // 返回 null（每段落第 2+ 个标记全部失败，见 repro-v100-failures.spec.ts）。
+  // 以 LCA 的 live 文本（lcaTextNodes 本轮已算出，零额外遍历）在 [lcaRelIdx, +matchLength)
+  // 区间与 fullText 切片比对：失配即候选与 live DOM 错位 → dirty → 走既有重建自愈。
+  // fresh 上下文下两者同源恒相等，无误判。
+  const lcaLiveText = lcaTextNodes.map(n => n.textContent || '').join('')
+  if (lcaLiveText.substring(lcaRelIdx, lcaRelIdx + matchLength) !== fullText.substring(clampedIdx, matchEnd))
+    return { candidate: null, dirty: true }
 
   // 精准提取当前候选位置的物理上下文
   const contextLength = 25
