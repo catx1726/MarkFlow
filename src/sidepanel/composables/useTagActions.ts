@@ -87,7 +87,12 @@ export function useTagActions() {
     return getTagState(tagId, scopeMarks())
   }
 
-  /** 三态取反提交：一条 update-marks-batch = 一次整库写 = 一次树重建 */
+  /**
+   * 三态取反提交：一条 update-marks-batch = 一次整库写 = 一次树重建。
+   * 并发语义（有意设计，spec §3.2）：状态在提交时从实时 store 重算，非渲染时快照——
+   * 弹窗复选框随 store 响应式重渲染，点击时所见即实时态；渲染→点击间的并发修改以最新状态为准
+   * （含半选态因并发补齐变为全选时，点击执行"全部移除"）。行为由 useTagActions.spec.ts 锁定。
+   */
   async function toggleScopeTag(tagId: string) {
     const updates = buildToggleUpdates(tagId, scopeMarks())
     if (updates.length === 0)

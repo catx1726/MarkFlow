@@ -86,6 +86,8 @@ function buildToggleUpdates(tagId: string, marks: Mark[]): MarkBatchUpdate[]
 | `some` | 缺的补上 → `all` |
 | `none` | 全部加上 → `all` |
 
+**并发语义（有意设计，测试锁定）**：表中"当前态"指**提交时从实时 store 重算的状态**，而非弹窗渲染时的快照。理由：弹窗复选框本身随 store 响应式重渲染，用户点击时所见即实时态（两者仅在同 tick 竞态下可能分叉，窗口为毫秒级）；快照语义反而会造成"显示与点击行为不一致"（显示已更新、提交却按旧快照）。因此渲染→点击间若发生并发修改（如同步拉取、另一入口修改），以最新状态为准——包括半选态因并发补齐而变为全选时，点击执行"全部移除"。该取舍由 `useTagActions.spec.ts` 的实时 store 用例锁定。
+
 **"inbox 语义不变"说明**：给无标签标记加上任一标签后，它按现有 `buildTagTree` 规则从 inbox 消失（`tags.length > 0 ? tags : ['inbox']`）；全部移除后回到 inbox。这是现有行为，本 spec 不改变。
 
 ### 3.3 提交通道
@@ -103,7 +105,7 @@ function buildToggleUpdates(tagId: string, marks: Mark[]): MarkBatchUpdate[]
 | 3 | `src/sidepanel/components/PageSection.vue:38/254` | `open-group-tag-picker` 只带 `(url, groupTitle)` | 改为携带 `(url, group)`（group 含 marks/title） |
 | 4 | `src/sidepanel/components/TagFolder.vue:40/316` | 透传 `(url, groupTitle)` | 同步透传 group |
 | 5 | `src/sidepanel/Sidepanel.vue:290/295` + 选择器弹窗 | `(u, _t) => openTagPicker(u)` 丢分组参数；标题固定 `tagPickerTitle` | 三个入口各自构造 `TagPickerScope`；标题渲染 `scope.label` |
-| 6 | `src/logic/i18n/locales/en.ts` / `zh-CN.ts` | 仅 `tagPickerTitle` | 新增 `tagPickerScopePage: 'Tags — {title}'` / `'标签 — {title}'`；`tagPickerScopeGroup` 同式 |
+| 6 | `src/logic/i18n/locales/en.ts` / `zh-CN.ts` | 仅 `tagPickerTitle` | 新增 `tagPickerScopePage: 'Tags — {title}'` / `'标签 — {title}'`；`tagPickerScopeGroup` 同式（两 key 当前同值系有意分离：网页级/分组级语义独立，分化触发条件 = 分组标题需要"分组："类前缀以区分作用域时） |
 
 **保持不变**：`MarkItem.vue` 单标记入口签名 `(url, markId)` 不变（Sidepanel 内部转构造 scope）；`update-marks-batch` 后端处理器不变；`buildTagTree` 不变。
 
@@ -113,6 +115,7 @@ function buildToggleUpdates(tagId: string, marks: Mark[]): MarkBatchUpdate[]
 |---|---|
 | 作用域构造时 url 下无未删除标记（空页/空分组） | 网页/分组菜单照常可点，弹窗内勾选全部为空白态；`toggleScopeTag` 对空 markIds 产生空 updates，直接跳过发送 |
 | 弹窗打开期间标记被并发删除 | `applyMarkBatch` 静默跳过缺失条目（现有语义） |
+| 弹窗打开期间标记 tags 被并发修改（同步拉取/另一入口） | 勾选态随 store 实时重渲染；点击按**提交时实时态**取反（见 §3.2 并发语义，非渲染时快照） |
 | `update-marks-batch` 返回 `success: false` | 现状 `togglePageTag` 也未做失败 UI（静默），本 spec 维持一致；错误已由后端 `collectError` 记录 |
 | 半选态样式 | 复选框 `:indeterminate` 绑定（Vue 3 mustUseProp），浏览器原生横杠渲染，不引入自定义 CSS |
 

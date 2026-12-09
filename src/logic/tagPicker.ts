@@ -62,7 +62,8 @@ function scopePageLabel(url: string, marks: Mark[]): string {
   catch {
     // 防御性回退：保留原始 url 字符串作为展示文本（信息量最大）。
     // 实践中不可达——buildTagTree 构树时已对同一 url 无保护地 new URL()，
-    // url 非法时树无法建成，选择器拿不到该 url。
+    // url 非法时树无法建成，选择器拿不到该 url；warn 仅为兜底可观测性。
+    console.warn(`[tagPicker] scopePageLabel: URL 解析失败，回退原始字符串: ${url}`)
   }
   return t('sidepanel.tagPickerScopePage', { title: title || host })
 }

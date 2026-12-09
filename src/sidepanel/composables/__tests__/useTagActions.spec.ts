@@ -110,6 +110,26 @@ describe('useTagActions 作用域模型', () => {
     expect(sendMessage).not.toHaveBeenCalled()
   })
 
+  it('并发语义：打开时 some 态、提交时因并发补齐变为 all → 点击执行全部移除（实时态为准，spec §3.2）', async () => {
+    const ta = useTagActions()
+    ta.openTagPicker({ url: 'https://a.com', markIds: ['m1', 'm2'], label: 'x' })
+    expect(ta.getScopeTagState('t1')).toBe('some')
+    // 渲染→点击间隙的并发修改（如同步拉取）：m2 被补上 t1，实时态 some → all
+    marksByUrl.value['https://a.com'][1].tags = ['t1']
+    await ta.toggleScopeTag('t1')
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    expect(sendMessage).toHaveBeenCalledWith(
+      'update-marks-batch',
+      {
+        updates: [
+          { id: 'm1', url: 'https://a.com', updates: { tags: [] } },
+          { id: 'm2', url: 'https://a.com', updates: { tags: [] } },
+        ],
+      },
+      'background',
+    )
+  })
+
   it('toggleScopeTag 跳过作用域内已删除（tombstone）标记', async () => {
     const ta = useTagActions()
     ta.openTagPicker({ url: 'https://a.com', markIds: ['m3'], label: 'x' })
