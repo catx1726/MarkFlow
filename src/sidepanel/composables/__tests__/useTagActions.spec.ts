@@ -1,107 +1,122 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { sendMessage } from 'webext-bridge/options'
 import { useTagActions } from '../useTagActions'
+import { marksByUrl } from '~/logic/storage'
+import type { Mark } from '~/logic/storage'
 
-// Mock webextension-polyfill
-vi.mock('webextension-polyfill', () => {
-  const browser = {
-    runtime: {
-      lastError: null,
-    },
-    storage: {
-      local: {
-        get: vi.fn(),
-        set: vi.fn(),
-        remove: vi.fn(),
-      },
-      onChanged: {
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-      },
-    },
-  }
-  return {
-    default: browser,
-    storage: browser.storage,
-    runtime: browser.runtime,
-    browser,
-  }
-})
+// 仓库约定（同 useSidepanelData.spec.ts）：plain object 模拟 ref 形态，
+// 规避 vi.mock 工厂引用顶层变量的 TDZ 问题。
+// 静态 import 经 vi.mock 提升后绑定的就是工厂返回的同一对象引用，
+// 不用顶层 await（tsconfig module 选项不允许，会产生 TS1378 新错误）
+vi.mock('~/logic/storage', () => ({
+  marksByUrl: { value: {} },
+  tagsMetadata: { value: {} },
+}))
 
 vi.mock('webext-bridge/options', () => ({
   sendMessage: vi.fn(),
 }))
 
-describe('useTagActions', () => {
+function mark(id: string, tags: string[] = [], extra: Partial<Mark> = {}): Mark {
+  return {
+    id,
+    url: 'https://a.com',
+    text: `t-${id}`,
+    note: '',
+    color: '#000',
+    rangySerialized: 's',
+    createdAt: 1,
+    tags,
+    ...extra,
+  }
+}
+
+describe('useTagActions 作用域模型', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    marksByUrl.value = {
+      'https://a.com': [mark('m1', ['t1']), mark('m2', []), mark('m3', [], { deletedAt: 123 })],
+    }
   })
 
-  it('should initialize with default values', () => {
-    const { newTagName } = useTagActions()
-    expect(newTagName.value).toBe('')
+  it('openTagPicker 存储作用域，closeTagPicker 清空', () => {
+    const ta = useTagActions()
+    ta.openTagPicker({ url: 'https://a.com', markIds: ['m1'], label: 'L' })
+    expect(ta.tagPickerScope.value).toEqual({ url: 'https://a.com', markIds: ['m1'], label: 'L' })
+    expect(ta.tagPickerVisible.value).toBe(true)
+    ta.closeTagPicker()
+    expect(ta.tagPickerScope.value).toBeNull()
+    expect(ta.tagPickerVisible.value).toBe(false)
   })
 
-  it('should not create tag if name is empty', async () => {
-    const { sendMessage } = await import('webext-bridge/options')
-    const { newTagName, createTag } = useTagActions()
+  it('getScopeTagState 三态：some/all/none（单标记天然二态）', () => {
+    const ta = useTagActions()
+    ta.openTagPicker({ url: 'https://a.com', markIds: ['m1', 'm2'], label: 'x' })
+    expect(ta.getScopeTagState('t1')).toBe('some')
+    expect(ta.getScopeTagState('t9')).toBe('none')
+    ta.openTagPicker({ url: 'https://a.com', markIds: ['m1'], label: 'x' })
+    expect(ta.getScopeTagState('t1')).toBe('all')
+  })
 
-    newTagName.value = ''
-    await createTag()
+  it('getScopeTagState 读取实时 store（状态变化后勾选态随之变化）', () => {
+    const ta = useTagActions()
+    ta.openTagPicker({ url: 'https://a.com', markIds: ['m1', 'm2'], label: 'x' })
+    marksByUrl.value['https://a.com'][1].tags = ['t1']
+    expect(ta.getScopeTagState('t1')).toBe('all')
+  })
+
+  it('toggleScopeTag 只发一条 update-marks-batch，some 态只补缺少的标记', async () => {
+    const ta = useTagActions()
+    ta.openTagPicker({ url: 'https://a.com', markIds: ['m1', 'm2'], label: 'x' })
+    await ta.toggleScopeTag('t1')
+    expect(sendMessage).toHaveBeenCalledTimes(1)
+    expect(sendMessage).toHaveBeenCalledWith(
+      'update-marks-batch',
+      { updates: [{ id: 'm2', url: 'https://a.com', updates: { tags: ['t1'] } }] },
+      'background',
+    )
+  })
+
+  it('toggleScopeTag all 态发全量移除条目', async () => {
+    const ta = useTagActions()
+    ta.openTagPicker({ url: 'https://a.com', markIds: ['m1'], label: 'x' })
+    await ta.toggleScopeTag('t1')
+    expect(sendMessage).toHaveBeenCalledWith(
+      'update-marks-batch',
+      { updates: [{ id: 'm1', url: 'https://a.com', updates: { tags: [] } }] },
+      'background',
+    )
+  })
+
+  it('toggleScopeTag 依据实时 store 构造更新（而非打开时快照）', async () => {
+    const ta = useTagActions()
+    ta.openTagPicker({ url: 'https://a.com', markIds: ['m2'], label: 'x' })
+    marksByUrl.value['https://a.com'][1].tags = ['t1']
+    await ta.toggleScopeTag('t1')
+    expect(sendMessage).toHaveBeenCalledWith(
+      'update-marks-batch',
+      { updates: [{ id: 'm2', url: 'https://a.com', updates: { tags: [] } }] },
+      'background',
+    )
+  })
+
+  it('空作用域不发消息', async () => {
+    const ta = useTagActions()
+    ta.openTagPicker({ url: 'https://a.com', markIds: [], label: 'x' })
+    await ta.toggleScopeTag('t1')
     expect(sendMessage).not.toHaveBeenCalled()
+  })
 
-    newTagName.value = '   '
-    await createTag()
+  it('toggleScopeTag 跳过作用域内已删除（tombstone）标记', async () => {
+    const ta = useTagActions()
+    ta.openTagPicker({ url: 'https://a.com', markIds: ['m3'], label: 'x' })
+    await ta.toggleScopeTag('t1')
     expect(sendMessage).not.toHaveBeenCalled()
   })
 
-  it('should create tag and clear input', async () => {
-    const { sendMessage } = await import('webext-bridge/options')
-    const { newTagName, createTag } = useTagActions()
-
-    newTagName.value = '  New Tag  '
-    await createTag()
-
-    expect(sendMessage).toHaveBeenCalledWith('create-tag', { name: 'New Tag' }, 'background')
-    expect(newTagName.value).toBe('')
-  })
-
-  it('should not rename tag if tagId or name is invalid', async () => {
-    const { sendMessage } = await import('webext-bridge/options')
-    const { renameTag } = useTagActions()
-
-    await renameTag('', 'New Name')
+  it('未打开弹窗时 toggleScopeTag 不发消息', async () => {
+    const ta = useTagActions()
+    await ta.toggleScopeTag('t1')
     expect(sendMessage).not.toHaveBeenCalled()
-
-    await renameTag('tag-1', '')
-    expect(sendMessage).not.toHaveBeenCalled()
-
-    await renameTag('tag-1', '   ')
-    expect(sendMessage).not.toHaveBeenCalled()
-  })
-
-  it('should rename tag', async () => {
-    const { sendMessage } = await import('webext-bridge/options')
-    const { renameTag } = useTagActions()
-
-    await renameTag('tag-1', '  Renamed Tag  ')
-
-    expect(sendMessage).toHaveBeenCalledWith('rename-tag', { tagId: 'tag-1', name: 'Renamed Tag' }, 'background')
-  })
-
-  it('should not delete tag if tagId is missing', async () => {
-    const { sendMessage } = await import('webext-bridge/options')
-    const { deleteTag } = useTagActions()
-
-    await deleteTag('')
-    expect(sendMessage).not.toHaveBeenCalled()
-  })
-
-  it('should delete tag', async () => {
-    const { sendMessage } = await import('webext-bridge/options')
-    const { deleteTag } = useTagActions()
-
-    await deleteTag('tag-1')
-
-    expect(sendMessage).toHaveBeenCalledWith('delete-tag', { tagId: 'tag-1' }, 'background')
   })
 })
