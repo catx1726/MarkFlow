@@ -35,7 +35,7 @@ const emit = defineEmits<{
   (e: 'toggle-group', url: string, groupTitle: string, totalMarks: number): void
   (e: 'toggleGroupMenu', url: string, groupTitle: string): void
   (e: 'export-group', url: string, group: any): void
-  (e: 'open-group-tag-picker', url: string, groupTitle: string): void
+  (e: 'open-group-tag-picker', url: string, group: MarkGroup): void
   (e: 'remove-group-marks', url: string, group: any): void
   // MarkItem events
   (e: 'goto-mark', mark: Mark): void
@@ -251,7 +251,7 @@ function isGroupCollapsed(groupTitle: string): boolean {
                     <li>
                       <button
                         class="text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-600 flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm"
-                        @click="emit('open-group-tag-picker', url, group.title)"
+                        @click="emit('open-group-tag-picker', url, group)"
                       >
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
                           <path fill-rule="evenodd" d="M17.707 9.293a1 1 0 010 1.414l-7 7a1 1 0 01-1.414 0l-7-7A.997.997 0 012 10V5a3 3 0 013-3h5c.266 0 .52.105.707.293l7 7zM5 6a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd" />

@@ -5,7 +5,7 @@ import { FOLD, isLargeList, pinAnchorDuringFold } from '../composables/foldAnima
 import PageSection from './PageSection.vue'
 import type { Mark } from '~/logic/storage'
 import { t } from '~/logic/i18n'
-import type { TagTree } from '~/logic/tagTree'
+import type { MarkGroup, TagTree } from '~/logic/tagTree'
 import { Z_LAYERS } from '~/logic/layers'
 
 const props = defineProps<{
@@ -37,7 +37,7 @@ const emit = defineEmits<{
   (e: 'toggle-group', url: string, groupTitle: string, totalMarks: number): void
   (e: 'toggle-group-menu', url: string, groupTitle: string): void
   (e: 'export-group', url: string, group: any): void
-  (e: 'open-group-tag-picker', url: string, groupTitle: string): void
+  (e: 'open-group-tag-picker', url: string, group: MarkGroup): void
   (e: 'remove-group-marks', url: string, group: any): void
   (e: 'goto-mark', mark: Mark): void
   (e: 'edit-mark', mark: Mark): void
@@ -313,7 +313,7 @@ function onSummaryClick(e: MouseEvent) {
           @toggle-group="(u, title, total) => emit('toggle-group', u, title, total)"
           @toggle-group-menu="(u, title) => emit('toggle-group-menu', u, title)"
           @export-group="(u, group) => emit('export-group', u, group)"
-          @open-group-tag-picker="(u, title) => emit('open-group-tag-picker', u, title)"
+          @open-group-tag-picker="(u, group) => emit('open-group-tag-picker', u, group)"
           @remove-group-marks="(u, group) => emit('remove-group-marks', u, group)"
           @goto-mark="mark => emit('goto-mark', mark)"
           @edit-mark="mark => emit('edit-mark', mark)"
