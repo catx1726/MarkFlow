@@ -1,16 +1,24 @@
 # Unreleased
 
-### [2026-12-09] fix(sidepanel): 标签管理批量操作修复——分组作用域 + 三态复选框 + 单次批量写 (#95)
-fix(sidepanel): 标签管理批量操作修复——分组作用域 + 三态复选框 + 单次批量写
+# Released
 
+## [v0.10.2] - 2026-12-09
+
+### [2026-12-09] fix(sidepanel): 标签管理批量操作修复——分组作用域 + 三态复选框 + 单次批量写 (#95)
+
+- 分组级「管理标签」只作用于该大标题下的标记（原实现丢弃分组参数，勾选作用于整页）
+- 批量提交合并为单条 `update-marks-batch`（单次整库写），修复多标记页面批量打标签时侧边栏卡死
+- 勾选态三态化：全部有 → 勾选、部分有 → 半选横杠、没有 → 空白；半选/空白点击 → 只补缺少的标记，已勾选点击 → 全部移除
+- 标签选择弹窗标题显示当前作用域（分组标题 / 网页标题）
+- Reference: docs/superpowers/specs/2026-12-09-tag-batch-scope-design.md
+
+## [v0.10.1] - 2026-12-08
 
 ### [2026-12-08] fix(search): 修复同段落多标记恢复失败——候选 LCA live 文本校验
 fix(search): 修复同段落多标记恢复失败——候选 LCA live 文本校验
 
 - v0.10.0 回归：P1-D 缓存收敛后，同段落第 2+ 个标记的候选 LCA 落到前序标记高亮 span 上，matchIndex 基于旧枚举偏移导致 applyPreciseHighlight 越界（'Apply highlight failed'）→ 冷却 → 恢复容易失败
 - 修复：createCandidate 增加 LCA live 文本校验（substring(matchIndex, +matchLength) ≠ fullText 切片即判脏），走既有失效重建自愈；回归测试 repro-v100-failures.spec.ts（8 标记密集同段落 + 中英混排 + 嵌套内联，全恢复）
-
-# Released
 
 ## [v0.10.0] - 2026-12-08
 
