@@ -154,9 +154,21 @@ describe('标签 CRUD 行为保持不变', () => {
     expect(sendMessage).not.toHaveBeenCalled()
   })
 
+  it('renameTag 成功路径 trim 后发送 rename-tag', async () => {
+    const ta = useTagActions()
+    await ta.renameTag('tag-1', '  Renamed Tag  ')
+    expect(sendMessage).toHaveBeenCalledWith('rename-tag', { tagId: 'tag-1', name: 'Renamed Tag' }, 'background')
+  })
+
   it('deleteTag 空 id 不发消息', async () => {
     const ta = useTagActions()
     await ta.deleteTag('')
     expect(sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('deleteTag 成功路径发送 delete-tag', async () => {
+    const ta = useTagActions()
+    await ta.deleteTag('tag-1')
+    expect(sendMessage).toHaveBeenCalledWith('delete-tag', { tagId: 'tag-1' }, 'background')
   })
 })
