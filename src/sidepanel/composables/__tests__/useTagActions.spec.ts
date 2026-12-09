@@ -120,3 +120,43 @@ describe('useTagActions 作用域模型', () => {
     expect(sendMessage).not.toHaveBeenCalled()
   })
 })
+
+// 以下用例恢复自旧版 spec（093edff）：createTag/renameTag/deleteTag 在作用域
+// 重构中一字未改，行为必须保持不变
+describe('标签 CRUD 行为保持不变', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('createTag 空白名不发消息并 trim', async () => {
+    const ta = useTagActions()
+    ta.newTagName.value = '  New Tag  '
+    await ta.createTag()
+    expect(sendMessage).toHaveBeenCalledWith('create-tag', { name: 'New Tag' }, 'background')
+    expect(ta.newTagName.value).toBe('')
+    expect(ta.isCreatingTag.value).toBe(false)
+  })
+
+  it('createTag 纯空白名守卫直接返回', async () => {
+    const ta = useTagActions()
+    ta.startCreatingTag()
+    ta.newTagName.value = '   '
+    await ta.createTag()
+    expect(sendMessage).not.toHaveBeenCalled()
+    expect(ta.isCreatingTag.value).toBe(true) // 纯空白守卫不关闭输入态（与旧行为一致）
+  })
+
+  it('renameTag 空 id 或空白名不发消息', async () => {
+    const ta = useTagActions()
+    await ta.renameTag('', 'x')
+    await ta.renameTag('t1', '')
+    await ta.renameTag('t1', '  ')
+    expect(sendMessage).not.toHaveBeenCalled()
+  })
+
+  it('deleteTag 空 id 不发消息', async () => {
+    const ta = useTagActions()
+    await ta.deleteTag('')
+    expect(sendMessage).not.toHaveBeenCalled()
+  })
+})

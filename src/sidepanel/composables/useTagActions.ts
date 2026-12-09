@@ -1,6 +1,6 @@
 import { nextTick, ref } from 'vue'
 import { sendMessage } from 'webext-bridge/options'
-import { type TagPickerScope, buildToggleUpdates, getTagState } from '~/logic/tagPicker'
+import { type TagPickerScope, type TagState, buildToggleUpdates, getTagState } from '~/logic/tagPicker'
 import type { Mark } from '~/logic/storage'
 import { marksByUrl, tagsMetadata } from '~/logic/storage'
 
@@ -83,7 +83,7 @@ export function useTagActions() {
     return (marksByUrl.value[scope.url] ?? []).filter(m => ids.has(m.id) && !m.deletedAt)
   }
 
-  function getScopeTagState(tagId: string): 'all' | 'some' | 'none' {
+  function getScopeTagState(tagId: string): TagState {
     return getTagState(tagId, scopeMarks())
   }
 
