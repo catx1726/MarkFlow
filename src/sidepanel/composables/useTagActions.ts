@@ -1,13 +1,14 @@
-import { nextTick, ref, toRaw } from 'vue'
+import { nextTick, ref } from 'vue'
 import { sendMessage } from 'webext-bridge/options'
+import { type TagPickerScope, type TagState, buildToggleUpdates, getTagState } from '~/logic/tagPicker'
+import type { Mark } from '~/logic/storage'
 import { marksByUrl, tagsMetadata } from '~/logic/storage'
 
 export function useTagActions() {
   const newTagName = ref('')
   const isCreatingTag = ref(false)
   const tagInputRef = ref<HTMLInputElement | null>(null)
-  const tagPickerUrl = ref<string | null>(null)
-  const tagPickerMarkId = ref<string | null>(null)
+  const tagPickerScope = ref<TagPickerScope | null>(null)
   const tagPickerVisible = ref(false)
 
   const editingTagId = ref<string | null>(null)
@@ -63,69 +64,47 @@ export function useTagActions() {
     await sendMessage('delete-tag', { tagId }, 'background')
   }
 
-  function openTagPicker(url: string, markId: string | null = null) {
-    tagPickerUrl.value = url
-    tagPickerMarkId.value = markId
+  function openTagPicker(scope: TagPickerScope) {
+    tagPickerScope.value = scope
     tagPickerVisible.value = true
   }
 
   function closeTagPicker() {
     tagPickerVisible.value = false
-    tagPickerUrl.value = null
-    tagPickerMarkId.value = null
+    tagPickerScope.value = null
   }
 
-  async function togglePageTag(tagId: string) {
-    const currentUrl = tagPickerUrl.value
-    if (!currentUrl)
-      return
-
-    const marksSnapshot = toRaw(marksByUrl.value[currentUrl])
-    if (!marksSnapshot)
-      return
-
-    const updatePromises: Promise<any>[] = []
-
-    if (tagPickerMarkId.value) {
-      const m = marksSnapshot.find(m => m.id === tagPickerMarkId.value)
-      if (!m)
-        return
-      const tags = m.tags || []
-      const idx = tags.indexOf(tagId)
-      const newTags = idx >= 0 ? tags.filter(t => t !== tagId) : [...tags, tagId]
-      updatePromises.push(sendMessage('update-mark-details', { id: m.id, url: m.url, tags: newTags }, 'background'))
-    }
-    else {
-      marksSnapshot.forEach((m) => {
-        const tags = m.tags || []
-        const idx = tags.indexOf(tagId)
-        const newTags = idx >= 0 ? tags.filter(t => t !== tagId) : [...tags, tagId]
-        updatePromises.push(sendMessage('update-mark-details', { id: m.id, url: m.url, tags: newTags }, 'background'))
-      })
-    }
-
-    if (updatePromises.length > 0) {
-      await Promise.all(updatePromises)
-    }
+  /** 作用域 id → 实时 store 中的未删除标记（打开后被并发删除的标记被剔除） */
+  function scopeMarks(): Mark[] {
+    const scope = tagPickerScope.value
+    if (!scope)
+      return []
+    const ids = new Set(scope.markIds)
+    return (marksByUrl.value[scope.url] ?? []).filter(m => ids.has(m.id) && !m.deletedAt)
   }
 
-  function isPageTagChecked(tagId: string): boolean {
-    if (!tagPickerUrl.value)
-      return false
-    const marks = marksByUrl.value[tagPickerUrl.value]
-    if (!marks || marks.length === 0)
-      return false
-    if (tagPickerMarkId.value)
-      return marks.some(m => m.id === tagPickerMarkId.value && (m.tags || []).includes(tagId))
-    return marks.some(m => (m.tags || []).includes(tagId))
+  function getScopeTagState(tagId: string): TagState {
+    return getTagState(tagId, scopeMarks())
+  }
+
+  /**
+   * 三态取反提交：一条 update-marks-batch = 一次整库写 = 一次树重建。
+   * 并发语义（有意设计，spec §3.2）：状态在提交时从实时 store 重算，非渲染时快照——
+   * 弹窗复选框随 store 响应式重渲染，点击时所见即实时态；渲染→点击间的并发修改以最新状态为准
+   * （含半选态因并发补齐变为全选时，点击执行"全部移除"）。行为由 useTagActions.spec.ts 锁定。
+   */
+  async function toggleScopeTag(tagId: string) {
+    const updates = buildToggleUpdates(tagId, scopeMarks())
+    if (updates.length === 0)
+      return
+    await sendMessage('update-marks-batch', { updates }, 'background')
   }
 
   return {
     newTagName,
     isCreatingTag,
     tagInputRef,
-    tagPickerUrl,
-    tagPickerMarkId,
+    tagPickerScope,
     tagPickerVisible,
     editingTagId,
     editingTagName,
@@ -135,8 +114,8 @@ export function useTagActions() {
     cancelCreatingTag,
     renameTag,
     deleteTag,
-    togglePageTag,
-    isPageTagChecked,
+    toggleScopeTag,
+    getScopeTagState,
     openTagPicker,
     closeTagPicker,
     openRenameDialog,

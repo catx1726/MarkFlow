@@ -18,6 +18,7 @@ import StorageManager from './components/StorageManager.vue'
 import { FOLD } from './composables/foldAnimation'
 import { marksByUrl, tagsMetadata } from '~/logic/storage'
 import type { Mark } from '~/logic/storage'
+import { buildGroupScope, buildMarkScope, buildPageScope } from '~/logic/tagPicker'
 import { Z_LAYERS } from '~/logic/layers'
 import { t } from '~/logic/i18n'
 
@@ -51,14 +52,15 @@ const {
   newTagName,
   isCreatingTag,
   tagPickerVisible,
+  tagPickerScope,
   editingTagId: _editingTagId,
   editingTagName,
   renameDialogVisible,
   createTag,
   startCreatingTag,
   cancelCreatingTag,
-  togglePageTag,
-  isPageTagChecked,
+  toggleScopeTag,
+  getScopeTagState,
   openTagPicker,
   closeTagPicker,
   openRenameDialog,
@@ -287,12 +289,12 @@ async function handleDeleteTag(tagId: string) {
           @toggle-url-collapse="toggleUrlCollapse"
           @toggle-url-menu="handleToggleUrlMenu"
           @export-markdown="exportToMarkdown"
-          @open-tag-picker="u => openTagPicker(u)"
+          @open-tag-picker="u => openTagPicker(buildPageScope(u, marksByUrl[u]))"
           @remove-all-marks="removeAllMarksForUrl"
           @toggle-group="toggleGroup"
           @toggle-group-menu="handleToggleGroupMenu"
           @export-group="exportGroup"
-          @open-group-tag-picker="(u, _t) => openTagPicker(u)"
+          @open-group-tag-picker="(u, group) => openTagPicker(buildGroupScope(u, group))"
           @remove-group-marks="removeGroupMarks"
           @goto-mark="handleGotoMark"
           @edit-mark="m => { editingMarkId = m.id }"
@@ -303,7 +305,7 @@ async function handleDeleteTag(tagId: string) {
           @toggle-text-expansion="handleToggleTextExpansion"
           @toggle-note-expansion="handleToggleNoteExpansion"
           @toggle-mark-menu="handleToggleMarkMenu"
-          @open-mark-tag-picker="(u, id) => openTagPicker(u, id)"
+          @open-mark-tag-picker="(u, id) => openTagPicker(buildMarkScope(u, id))"
         />
 
         <div
@@ -339,15 +341,16 @@ async function handleDeleteTag(tagId: string) {
     >
       <div class="bg-white dark:bg-neutral-800 rounded-md p-5 w-80 max-w-full mx-4">
         <h3 class="text-base font-semibold mb-3 text-neutral-800 dark:text-neutral-200">
-          {{ t('sidepanel.tagPickerTitle') }}
+          {{ tagPickerScope?.label || t('sidepanel.tagPickerTitle') }}
         </h3>
         <div class="space-y-2 max-h-60 overflow-y-auto">
           <label class="flex items-center gap-2 p-2 rounded hover:bg-neutral-100 dark:hover:bg-neutral-700 cursor-pointer">
             <input
               type="checkbox"
-              :checked="isPageTagChecked('inbox')"
+              :checked="getScopeTagState('inbox') === 'all'"
+              :indeterminate="getScopeTagState('inbox') === 'some'"
               class="h-4 w-4"
-              @change="togglePageTag('inbox')"
+              @change="toggleScopeTag('inbox')"
             >
             <span class="text-sm text-neutral-700 dark:text-neutral-200">{{ t('common.inbox') }}</span>
           </label>
@@ -358,9 +361,10 @@ async function handleDeleteTag(tagId: string) {
           >
             <input
               type="checkbox"
-              :checked="isPageTagChecked(tag.id)"
+              :checked="getScopeTagState(tag.id) === 'all'"
+              :indeterminate="getScopeTagState(tag.id) === 'some'"
               class="h-4 w-4"
-              @change="togglePageTag(tag.id)"
+              @change="toggleScopeTag(tag.id)"
             >
             <span class="w-3 h-3 rounded-full flex-shrink-0" :style="{ backgroundColor: tag.color }" />
             <span class="text-sm text-neutral-700 dark:text-neutral-200">{{ tag.name }}</span>

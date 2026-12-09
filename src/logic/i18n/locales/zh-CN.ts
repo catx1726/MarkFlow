@@ -45,6 +45,9 @@ export const zhCN = {
     emptyFolder: '暂无标记',
     noSearchResults: '未找到包含「{query}」的标记',
     tagPickerTitle: '标签',
+    // 两个 key 当前同值，但语义不同（网页级/分组级作用域标题），有意分开以便未来措辞分化（如分组加前缀）
+    tagPickerScopePage: '标签 — {title}',
+    tagPickerScopeGroup: '标签 — {title}',
     renameTagTitle: '重命名标签',
     renameTagPlaceholder: '输入新标签名称',
     deleteTag: '删除标签',

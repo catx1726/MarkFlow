@@ -45,6 +45,10 @@ export const en: Messages = {
     emptyFolder: 'No marks yet',
     noSearchResults: 'No marks matching "{query}"',
     tagPickerTitle: 'Tags',
+    // Two keys share the same value intentionally: page-scope vs group-scope dialog titles,
+    // kept separate so wording can diverge later (e.g. a "Group:" prefix)
+    tagPickerScopePage: 'Tags — {title}',
+    tagPickerScopeGroup: 'Tags — {title}',
     renameTagTitle: 'Rename tag',
     renameTagPlaceholder: 'Enter a new tag name',
     deleteTag: 'Delete tag',
