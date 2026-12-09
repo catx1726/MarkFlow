@@ -45,6 +45,8 @@ export const en: Messages = {
     emptyFolder: 'No marks yet',
     noSearchResults: 'No marks matching "{query}"',
     tagPickerTitle: 'Tags',
+    tagPickerScopePage: 'Tags — {title}',
+    tagPickerScopeGroup: 'Tags — {title}',
     renameTagTitle: 'Rename tag',
     renameTagPlaceholder: 'Enter a new tag name',
     deleteTag: 'Delete tag',

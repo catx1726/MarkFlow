@@ -45,6 +45,8 @@ export const zhCN = {
     emptyFolder: '暂无标记',
     noSearchResults: '未找到包含「{query}」的标记',
     tagPickerTitle: '标签',
+    tagPickerScopePage: '标签 — {title}',
+    tagPickerScopeGroup: '标签 — {title}',
     renameTagTitle: '重命名标签',
     renameTagPlaceholder: '输入新标签名称',
     deleteTag: '删除标签',
