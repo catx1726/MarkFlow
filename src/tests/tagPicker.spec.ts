@@ -96,6 +96,19 @@ describe('作用域构造器', () => {
     expect(scope.label).toContain('G1')
   })
 
+  it('buildGroupScope：构造时过滤 tombstone（与 buildPageScope 契约一致）', () => {
+    const group: MarkGroup = {
+      title: 'G1',
+      level: 2,
+      selector: 'h2',
+      marks: [mark('m1'), mark('m2', [], { deletedAt: 9 })],
+      count: 1,
+      order: 0,
+    }
+    const scope = buildGroupScope('https://a.com', group)
+    expect(scope.markIds).toEqual(['m1'])
+  })
+
   it('buildPageScope：过滤已删除标记，label 含页面标题（无 title 时回退主机名）', () => {
     const marks = [mark('m1', [], { title: 'Page A' }), mark('m2', [], { deletedAt: 9 })]
     const scope = buildPageScope('https://a.com', marks)

@@ -58,6 +58,9 @@ describe('useTagActions 作用域模型', () => {
     expect(ta.getScopeTagState('t1')).toBe('all')
   })
 
+  // 行为契约（非实现细节）：勾选态/提交必须读取实时 store，禁止打开时快照。
+  // 若未来 scopeMarks 改为 computed 缓存而缓存失效逻辑不覆盖 store 变化，
+  // 本组用例会失败——这是有意的行为锁定。
   it('getScopeTagState 读取实时 store（状态变化后勾选态随之变化）', () => {
     const ta = useTagActions()
     ta.openTagPicker({ url: 'https://a.com', markIds: ['m1', 'm2'], label: 'x' })
@@ -88,7 +91,7 @@ describe('useTagActions 作用域模型', () => {
     )
   })
 
-  it('toggleScopeTag 依据实时 store 构造更新（而非打开时快照）', async () => {
+  it('toggleScopeTag 依据实时 store 构造更新（而非打开时快照，同上为行为契约）', async () => {
     const ta = useTagActions()
     ta.openTagPicker({ url: 'https://a.com', markIds: ['m2'], label: 'x' })
     marksByUrl.value['https://a.com'][1].tags = ['t1']

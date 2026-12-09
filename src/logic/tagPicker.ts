@@ -59,7 +59,11 @@ function scopePageLabel(url: string, marks: Mark[]): string {
   try {
     host = new URL(url).hostname
   }
-  catch {}
+  catch {
+    // 防御性回退：保留原始 url 字符串作为展示文本（信息量最大）。
+    // 实践中不可达——buildTagTree 构树时已对同一 url 无保护地 new URL()，
+    // url 非法时树无法建成，选择器拿不到该 url。
+  }
   return t('sidepanel.tagPickerScopePage', { title: title || host })
 }
 
@@ -69,11 +73,11 @@ export function buildPageScope(url: string, marks: Mark[] | undefined): TagPicke
   return { url, markIds: live.map(m => m.id), label: scopePageLabel(url, live) }
 }
 
-/** 分组级作用域：仅该大标题下的标记（group.marks 来自 buildTagTree，已过滤删除项） */
+/** 分组级作用域：仅该大标题下的标记（构造时过滤 tombstone，与 buildPageScope 契约一致；scopeMarks() 读取时再兜底） */
 export function buildGroupScope(url: string, group: MarkGroup): TagPickerScope {
   return {
     url,
-    markIds: group.marks.map(m => m.id),
+    markIds: group.marks.filter(m => !m.deletedAt).map(m => m.id),
     label: t('sidepanel.tagPickerScopeGroup', { title: group.title }),
   }
 }
